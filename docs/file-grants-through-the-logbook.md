@@ -48,18 +48,20 @@ grant, and only once.
 
 1. **The airlock writes a grant.** After its decision, for a file action it
    allowed, it writes a new kind, `file-request-granted`, extending the
-   decision's chain. Body: `{"proposed", "trajectory", "request"}`, where
-   `request` is `encodeFileRequest` from is_file_request_vocabulary. It
-   names no suit: the suit is the one the logbook's
-   `users-assigned-to-trajectory` gives that trajectory, so there is no
-   second record of it to disagree with. The airlock writes no outcome for
-   a grant.
+   decision's chain. Body: `{"proposed", "request"}`, where `request` is
+   `encodeFileRequest` from is_file_request_vocabulary. It names neither
+   trajectory nor suit. The logbook stamps each entry with the trajectory
+   that owns its chain (`Entry.trajectory`), and the suit is the one that
+   trajectory's `users-assigned-to-trajectory` gives, so there is no second
+   record of either to disagree with. The airlock writes no outcome for a
+   grant.
 2. **The file grant feed delivers it.** A new program, its own user
    `file-grant-feed`, in groups `readers` and `senders`. It subscribes to
    `users-assigned-to-trajectory`, `trajectory-closed`, `mission-ended`,
    `file-request-granted` and `outcome-of-proposed-action`. It keeps, for
    each open trajectory, its suit, and for each grant, whether an outcome
-   already extends it. It serves `/run/file-grant-feed/suit-N/feed.sock`,
+   already extends it. It finds a grant's trajectory by the logbook's
+   stamp, and an outcome's grant by its `previous`, never by a body. It serves `/run/file-grant-feed/suit-N/feed.sock`,
    one per suit, and sends each unanswered grant for that suit's
    trajectories to whoever is connected there.
 3. **The driver answers on the same connection.** `file-driver@suit-N`
@@ -78,10 +80,12 @@ grant, and only once.
    loop receives. agent_loop matches the outcome to its waiting proposal by
    the same id.
 
-loop-launcher routes the grant itself to the trajectory's loop feed too,
-since the grant names its trajectory. No loop receives it: agent_loop
-subscribes only to the kinds it names, which `file-request-granted` is not,
-and the feed sends only the kinds asked for.
+loop-launcher routes the grant itself to the trajectory's loop feed too:
+for an entry that is not an outcome, `TrajectoryRouter.route` uses the
+logbook's trajectory stamp and never reads the body. No loop receives it:
+agent_loop subscribes only to the kinds it names, which
+`file-request-granted` is not, and `LoopFeeds` sends only the kinds asked
+for. A loop that subscribed with `*` would receive it.
 
 ## In the airlock: a grant is its own path
 
@@ -168,14 +172,19 @@ an action and recording it.
 - **airlock**: the grant path above: its own case beside `_consider`,
   grants counted as answered, `_decisionHash` cleared by the grant. The
   sender table gives `file-request-granted` to `airlock` only.
-- **file grant feed** (new repo): the program above. Its routing is
-  loop-launcher's `TrajectoryRouter` and `LoopFeeds` again, keyed by suit
-  instead of loop user. The rule for which entries belong to which
-  trajectory lives in one place, so it is shared, not copied: a small
-  package holding `TrajectoryRouter` and a socket feed per key, which
-  loop_launcher and the file grant feed both depend on. loop_launcher
-  itself never holds the right to write outcomes. Taking that package out
-  of loop_launcher is a loop_launcher change, which needs Nick's yes.
+- **file grant feed** (new repo): the program above. Its routing needs the
+  logbook's trajectory stamp, the suit map from
+  `users-assigned-to-trajectory`, and each outcome's `previous`. It needs
+  neither `TrajectoryRouter`'s history replay nor its outcome-to-proposal
+  lookup. Its socket talks both ways and checks the caller's unit, where
+  `LoopFeeds` is subscribe-only, with access set by group. Whether any of
+  loop_launcher's code is taken out into a package both use is Nick's
+  call. Taking it out is a loop_launcher change. loop_launcher never holds
+  the right to write outcomes.
+- **the feed's wire to the driver**: how the feed marks which grant it
+  sends, and how the driver's answer names that grant back. The request
+  and the `Outcome` inside keep their encodings. Both programs depend on
+  this format, so it is a package of its own, not part of either.
 - **file_driver**: connects to `FILE_DRIVER_FEED` instead of listening on
   `FILE_DRIVER_SOCKET`; the caller check moves to the feed's side. The
   request and answer encodings do not change.
@@ -195,9 +204,10 @@ an action and recording it.
   a `suit-N` `0660` socket, so the only thing stopping it is the listener
   checking who the caller is. That is why the feed must check the caller's
   unit, and why its folder must also be hidden.
-
-## To check on the box before building
-
-- That `InaccessiblePaths=` on a program unit hides the feed folder from a
-  program it starts, and that `ProtectControlGroups=true` is on in every
-  unit that runs as a suit.
+- `InaccessiblePaths=` hides a folder from a program's own child processes.
+  A transient unit as suit-16, with `NoNewPrivileges=true` and
+  `ProtectControlGroups=true`, started `sh` → `sh` as the driver does. With
+  the setting, the folder shows as `d---------`, `ls` and `cat` are
+  refused, and `umount` from inside needs root. Without it, both work.
+- `ProtectControlGroups=true` is set in `file-driver@`, `program-contained@`
+  and `program-open@`, and reads `yes` on the box for suit-16's units.
