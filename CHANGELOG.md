@@ -9,7 +9,8 @@
   the file system would store as a different name) is now `NothingRan`
   naming the field, where 0.6.2 accepted it. An airlock on 0.1.0 builds
   paths in normal form, so the two still interoperate; only a path with a
-  NUL or a lone surrogate, which 0.1.0 passes through, is now refused. Answers are byte for byte the same as 0.6.2's.
+  NUL or a lone surrogate, which 0.1.0 passes through, is now refused.
+  Answers are byte for byte the same as 0.6.2's.
 
 ## 0.6.2
 
