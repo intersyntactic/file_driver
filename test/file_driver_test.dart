@@ -83,12 +83,15 @@ void main() {
       });
     }
 
-    test('a .. that lands back inside the root is allowed', () async {
+    // The two below pin the caller's side: RelativePath normalises when it
+    // is built, so the driver only ever sees the normal form. The driver
+    // refuses a raw `..` or leading `/` (see 'the socket').
+    test('a caller\'s .. that lands back inside is sent normalised', () async {
       await files.write(FileText(RelativePath('gone/../kept.txt'), 'x'));
       expect(File('${root.path}/kept.txt').readAsStringSync(), 'x');
     });
 
-    test('an absolute path is taken under the root', () async {
+    test('a caller\'s absolute path is sent under the root', () async {
       await files.write(FileText(RelativePath('/etc/hosts'), 'x'));
       expect(File('${root.path}/etc/hosts').readAsStringSync(), 'x');
     });
@@ -444,6 +447,19 @@ void main() {
       expect(
         await raw('{"kind":"read","path":"a"}'),
         '{"kind":"ran","output":{"kind":"missing"}}\n',
+      );
+    });
+
+    test('answers each kind in the bytes 0.6.2 wrote', () async {
+      expect(await raw(write), '{"kind":"ran","output":{"replaced":false}}\n');
+      expect(await raw(write), '{"kind":"ran","output":{"replaced":true}}\n');
+      expect(
+        await raw('{"kind":"read","path":"a"}'),
+        '{"kind":"ran","output":{"kind":"text","text":"x"}}\n',
+      );
+      expect(
+        await raw('{"kind":"readBytes","path":"a"}'),
+        '{"kind":"ran","output":{"kind":"bytes","base64":"eA=="}}\n',
       );
     });
 
