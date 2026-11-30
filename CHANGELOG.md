@@ -3,9 +3,10 @@
 ## 0.7.0
 
 - Requires is_file_request_vocabulary `^0.2.0` and is_relative_path_vocabulary
-  `^0.2.0`, which decode strictly. A request with an unknown key, an unknown
-  kind, a key from another kind, or a path not in normal form (`./a.txt`,
-  `gone/../kept.txt`) is now `NothingRan` naming the field, where 0.6.2
+  `^0.2.1`, which decode strictly. A request with an unknown key, an unknown
+  kind, a key from another kind, a path not in normal form (`./a.txt`,
+  `gone/../kept.txt`), or a path holding a NUL or a lone surrogate (which
+  the file system would store as a different name) is now `NothingRan` naming the field, where 0.6.2
   accepted it. An airlock on 0.1.0 never sent one, so the two still
   interoperate. Answers are byte for byte the same as 0.6.2's.
 

@@ -476,6 +476,13 @@ void main() {
           '`file.path`',
         ),
         ('{"kind":"write","file":{"path":"/a","text":"x"}}', '`file.path`'),
+        // A path the file system would store as something else: Dart cuts
+        // a name at NUL, and writes a lone surrogate as U+FFFD.
+        (r'{"kind":"read","path":"a\u0000b"}', '`path`'),
+        (
+          r'{"kind":"write","file":{"path":"a\uD800","text":"x"}}',
+          '`file.path`',
+        ),
         ('not json', null),
       ]) {
         final outcome = decodeOutcome<Never>(

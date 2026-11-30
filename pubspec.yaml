@@ -14,7 +14,7 @@ dependencies:
   is_file_request_vocabulary: ^0.2.0
   is_outcome_vocabulary: ^0.1.0
   is_path_confinement: ^0.1.0
-  is_relative_path_vocabulary: ^0.2.0
+  is_relative_path_vocabulary: ^0.2.1
   is_unix_socket_user_check: ^0.2.1
 
 dev_dependencies:
