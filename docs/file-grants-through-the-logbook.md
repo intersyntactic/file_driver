@@ -1,222 +1,194 @@
 # File grants through the logbook
 
-A design for how the airlock gets a granted file action to the file driver
-without a socket of its own into it, while the logbook stays true about what
-the driver did. Not built yet. It spans the airlock, a new program, the file
-driver and infra; each part is built in its own repo.
+How the airlock gets a granted file action to the file driver without a
+socket into it, while the logbook stays true about what the driver did.
+Not built yet. It spans the airlock, the file driver and infra; each part
+is built in its own repo.
 
 ## What is true today
 
 - Only the `readers` group can reach the logbook's read socket, which sends
-  every entry. That is the airlock, the docking station and loop-launcher.
-  Neither a suit nor an agent loop is a member.
-- A loop reads only its own feed: loop-launcher serves
-  `/run/intersyntactic-loop-launcher/loop-N/feed.sock`, a folder owned by
-  group `loop-N`, answering `subscribe` with that loop's trajectory alone.
-  Its `TrajectoryRouter` follows an outcome's `proposed` back to the
-  proposal's chain to find the trajectory an outcome belongs to.
-- The file driver runs as `suit-N`, in `file-driver@suit-N`, listening on
-  `/run/file/suit-N/driver.sock`, and answers only the airlock's user.
-- The agent's programs also run as `suit-N`, in `program-contained@suit-N`
-  or `program-open@suit-N`. `ProtectSystem=strict` makes `/run` read-only
-  to them, so they cannot replace the driver's socket, and the driver
-  refuses their requests. The kernel cannot tell suit-N's driver from
-  suit-N's agent; the systemd unit is what tells them apart.
-- The airlock's decision entry (`AirlockDecisionOnAction.kind`) is a line
-  for a person to read; nothing parses it. Its outcome
-  (`outcome-of-proposed-action`) extends the decision's chain.
-- The airlock has no file client (main at b43c854), so no file action is
-  carried out yet. Nothing has to migrate.
+  every entry. Only users the sender table lists for a kind may write it.
+  A logbook `Entry` does not record who wrote it.
+- `subscribe <kinds> from <id>|start` sends every entry of those kinds after
+  that point, then `CaughtUp`, then each new one as it is written.
+- The file driver runs as `suit-N`, in `file-driver@suit-N`, listens on a
+  socket and answers only the airlock's user. The loop's programs also run
+  as `suit-N`, in `program-contained@suit-N` or `program-open@suit-N`.
+- On airlock main (https://github.com/intersyntactic/airlock/pull/54), an
+  allowed file action gets a `file-request-granted` entry extending the
+  decision, and no outcome. Nothing takes the grant, so the loop waits for
+  an outcome that never comes
+  (https://github.com/intersyntactic/airlock/issues/65). The box runs
+  is_airlock-v0.8.0, which predates it.
 
 ## The rule this design keeps
 
 The logbook is true about what the driver did, not only about what the
-airlock granted. Only the file driver for a grant's suit can answer that
-grant, and only once.
+airlock granted. Only the file driver for a grant's suit answers that grant,
+and only once. The loop's programs cannot answer it.
 
 ## The shape
 
     loop ──proposal──▶ logbook ◀──grant── airlock
-                         │  ▲
-                (readers)│  │(senders) outcome
-                         ▼  │
-                   file grant feed  ── /run/file-grant-feed/suit-N/feed.sock
-                         ▲  │            (hidden from program units;
-                  answer │  │ grant       caller must be file-driver@suit-N)
-                         │  ▼
-                   file-driver@suit-N
+                        │   ▲               ▲
+              (readers) │   │ (senders)     │ answers a grant whose
+                        ▼   │ taken,        │ driver is not serving
+              file-driver-suit-N  outcome   │
+              (own user, in group suit-N) ──┘ serving, stopped
 
-1. **The airlock writes a grant.** After its decision, for a file action it
-   allowed, it writes a new kind, `file-request-granted`, extending the
-   decision's chain. Body: `{"proposed", "request"}`, where `request` is
-   `encodeFileRequest` from is_file_request_vocabulary. It names neither
-   trajectory nor suit: `proposed` already leads to both (step 2), so there
-   is no second record of either to disagree with. The airlock writes no
-   outcome for a grant.
+The driver is a user of its own, `file-driver-suit-N`, in `readers`,
+`senders` and group `suit-N`. It subscribes to the logbook itself and writes
+its own outcomes. There is no program between it and the logbook, and no
+socket into it.
 
-   The grant carries no trajectory stamp of its own. The airlock's decision
-   starts a fresh chain, and the logbook gives a fresh chain a trajectory
-   only when it is a `users-assigned-to-trajectory` or a kind the sender
-   table lists as attaching. The decision cannot attach: a trajectory's
-   chain takes entries only from its loop user (`not-owner`), so the
-   airlock's decision and the feed's outcome would both be refused. The
-   grant and its outcome therefore have `Entry.trajectory` null.
-2. **The file grant feed delivers it.** A new program, its own user
-   `file-grant-feed`, in groups `readers` and `senders`. It subscribes to
-   `users-assigned-to-trajectory`, `trajectory-closed`, `mission-ended`,
-   `action-proposed-by-agent-loop`, `file-request-granted` and
-   `outcome-of-proposed-action`. A proposal is on its loop's own chain, so
-   the logbook stamps it with its trajectory. The feed keeps each
-   proposal's trajectory, each open trajectory's suit, and for each grant,
-   whether an outcome already extends it. It finds a grant's trajectory
-   through its `proposed`, the same way loop-launcher's `TrajectoryRouter`
-   routes an outcome, and an outcome's grant by its `previous`. It serves
-   `/run/file-grant-feed/suit-N/feed.sock`, one per suit, and sends each
-   unanswered grant for that suit's trajectories to whoever is connected
-   there.
-3. **The driver answers on the same connection.** `file-driver@suit-N`
-   connects instead of listening. For each grant, it carries out the
-   request as it does today and sends back the `Outcome`, encoded as today,
-   naming the grant.
-4. **The feed writes the outcome.** It writes `outcome-of-proposed-action`
-   with `previous` set to the grant, so the outcome extends the grant's
-   chain. The logbook's tip check makes this once only: a second outcome
-   for the same grant names a `previous` that is no longer the tip, and is
-   refused. Its body is exactly `outcomeOfProposedActionToJson(proposed,
-   result)`, with `proposed` copied from the grant, so it names the loop's
-   own proposal, never the grant. loop-launcher's `TrajectoryRouter` routes
-   an outcome by that body alone (it never reads `previous`), and a body
-   with any other key is one `readOutcomeOfProposedAction` refuses and no
-   loop receives. agent_loop matches the outcome to its waiting proposal by
-   the same id.
+The loop's programs stay `suit-N`, in neither `readers` nor `senders`. They
+can't read a grant or write an answer, because the logbook refuses them.
+Nothing has to tell the driver apart from the loop's programs by unit: they
+are different users.
 
-loop-launcher drops the grant: for an entry that is not an outcome,
-`TrajectoryRouter.route` uses the logbook's trajectory stamp, and the
-grant has none. Even routed, no loop would receive it: agent_loop
-subscribes only to the kinds it names, which `file-request-granted` is not.
+## The entries
 
-## In the airlock: a grant is its own path
+Every kind below gets a sender-table line. The airlock alone may write
+`file-request-granted`; each `file-driver-suit-N` may write the other four.
 
-Today `Trajectory._consider` decides, runs the action through
-`carriedOutBy`, and always writes the result, in one call that the service
-loop awaits, one entry at a time. A file grant cannot go through that path:
+1. **`file-request-granted`**, by the airlock, extending its decision.
+   Body: `{"proposed", "suit", "request"}`. `request` is
+   `encodeFileRequest` from is_file_request_vocabulary. `suit` is the suit
+   of the proposal's trajectory, so a driver filters on one field and never
+   follows a grant back to its trajectory. The grant has no trajectory
+   stamp: the decision starts a fresh chain, which no trajectory owns.
+2. **`file-driver-serving`**, by the driver as it starts, before it
+   subscribes. Body: `{"suit"}`.
+3. **`file-request-taken`**, by the driver, extending a grant, before it
+   carries the grant out. Body: `{"proposed"}`, copied from the grant.
+4. **`outcome-of-proposed-action`**, by the driver, extending its `taken`.
+   Its body is exactly `outcomeOfProposedActionToJson(proposed, result)`,
+   as today, so loop-launcher routes it to the loop by `proposed` alone.
+5. **`file-driver-stopped`**, by `ExecStopPost=` in `file-driver@`, which
+   runs as the driver's user. Body: `{"suit", "result"}`, where `result` is
+   systemd's `$SERVICE_RESULT` (`success`, `exit-code`, `signal`,
+   `watchdog`, …).
 
-- `_consider` writes a result whatever `carriedOutBy` returns, so the
-  decision's chain would also get an outcome the airlock made up, beside
-  the feed's real one;
-- waiting inside `_consider` for the feed's outcome would hold up every
-  other trajectory's proposals until the file action finished, or forever
-  if no driver is connected.
+The logbook's tip check makes each grant answered once. An entry names its
+`previous`, and the logbook refuses one whose `previous` is no longer the
+tip of its chain. A grant's chain grows grant, then `taken`, then outcome.
+Whoever extends the tip first wins, and the other's entry is refused.
 
-So an allowed file action is a case of its own, not a program behind
-`CarriesOutEachProgram.carriedOutBy`. It writes the decision, then the
-grant extending it, and returns. It writes no result. The loop learns the
-outcome from the logbook, through loop-launcher, as it does today.
+The logbook writes nothing of its own. The driver writes its two edges
+(serving, stopped) and the grants it takes. systemd holds the pulse in
+between, so renewals never reach the log.
 
-Two things that path owes:
+## The driver
 
-- **A grant counts as answered.** On start, the airlock rebuilds which
-  proposals are already answered from every `outcome-of-proposed-action`'s
-  `proposed` (`runAirlockService` in `airlock.dart`, the `answered` set). It must read
-  each `file-request-granted`'s `proposed` too. Otherwise a restart between
-  the grant and the feed's outcome decides the proposal again and writes a
-  second grant, and the write may run twice. If the airlock restarts
-  between the decision and the grant, it decides again and writes a second
-  decision. That costs one extra line for a person to read, and only one
-  grant is ever written.
-- **`_decisionHash` is cleared by the grant.** Only `writeResult` removes
-  an entry from that map today. The grant path takes the decision's id from
-  it and removes it, so a decision that never gets a result does not stay
-  in memory.
+On start it writes `file-driver-serving` and subscribes to
+`file-request-granted` from that entry's id. It takes only grants written
+after its own `serving`: the airlock has already answered every earlier one
+(below). For each grant naming its suit, in order:
 
-## Who may answer: the unit is the identity
+1. write `file-request-taken` extending the grant; if the logbook refuses
+   it, someone else answered first, so skip the grant;
+2. carry out the request as it does today;
+3. write the outcome extending its `taken`.
 
-Two walls, both set up by systemd, so neither depends on the agent
-behaving:
+It tells systemd it is alive with `systemd-notify WATCHDOG=1`. Dart can't
+bind a Unix datagram socket to send it directly, and `systemd-notify` is a
+child process, so the unit needs `NotifyAccess=all`. `WatchdogSec=`
+restarts a driver that stops pinging, and `WatchdogSignal=SIGKILL` keeps that from
+writing a core dump with the process's memory to `/var/crash`.
 
-- **The agent cannot see the feed.** `program-contained@` and
-  `program-open@` list `/run/file-grant-feed` under `InaccessiblePaths=`;
-  `file-driver@` does not. The folder `suit-N` is group `suit-N`, `0750`.
-- **The feed checks the caller's unit, not only its user.** On each
-  connection it reads the caller's user and process from the kernel, then
-  the process's cgroup, and serves only `file-driver@suit-N.service` on
-  `suit-N`'s socket. No process can move itself into another unit's
-  cgroup: systemd places it, and `ProtectControlGroups=true` keeps the
-  cgroup tree read-only to every unit involved. Where the kernel offers it
-  (`SO_PEERPIDFD`, Linux 6.5), the feed reads the cgroup through a handle
-  to the process, so a process id reused between the check and the read
-  cannot fool it; without it, the check reads `/proc/<pid>/cgroup` and
-  checks the user again afterwards.
+## The airlock
 
-Without these two walls, putting grants on a feed suit-N can read would let
-the agent's own code take a write grant and answer "Wrote" without writing,
-and the logbook would record a write that never happened.
+It follows `file-driver-serving` and `file-driver-stopped` for each suit. A
+suit's driver is **serving** from its `serving` until its `stopped`. A new
+`serving` with no `stopped` before it, as after a power loss, ends the
+previous one.
 
-The driver does not get a user of its own. Files it writes would then be
-owned by that user rather than the suit, breaking infra's proof step "the
-file is suit-16's". Reads would also depend on group permissions in the
-suit's root. The unit check already separates the driver from the agent.
+- **No driver serving when it decides**: it writes the outcome `NothingRan`
+  ("no file driver is serving suit-N") in place of a grant.
+- **A driver's serving ends**: for each of that suit's grants with no
+  outcome yet, it writes one. A grant still at its tip gets `NothingRan`,
+  extending the grant. A grant whose tip is a `taken` gets `StoppedPartway`
+  ("the file driver stopped before answering"), extending the `taken`: the
+  write may have run. If the driver's own outcome lands first, the tip check
+  refuses the airlock's.
+- **On restart**: it counts a grant as answered (the `answered` set in
+  `runAirlockService`, `airlock.dart`), so it never grants a proposal
+  twice. It rebuilds each suit's serving state from the same entries before
+  it decides anything.
 
-## When a driver stops partway
+The first rule alone fixes the stall in
+https://github.com/intersyntactic/airlock/issues/65. Until a driver writes
+`serving`, every file grant is answered `NothingRan`.
 
-The feed records that it delivered a grant only in memory. If the driver's
-connection drops after delivery and before an answer, the feed writes
-`StoppedPartway` ("the file driver stopped before answering") for that
-grant, and does not deliver it again: it cannot know whether the write ran.
-This is what the airlock's own caller answers today when no answer comes.
-A grant the feed never delivered (no driver connected, or the feed itself
-restarted) is delivered when a driver for its suit connects. A grant whose
-trajectory closes first is answered `NothingRan`.
+## The suit's root
 
-If the feed restarts after delivering but before writing the outcome, it
-cannot tell that it delivered. It delivers again, so a write may run twice.
-A write of the same text to the same path leaves the same file, except
-`replaced`, which the second run reports as true. This is the one gap, and
-it is the same gap the airlock has today when it restarts between running
-an action and recording it.
+The folder the driver and the loop's programs share moves from
+`/home/suit-N`, which is `0700`, to `/srv/<root>/suit-N`, group `suit-N`,
+`2770`. Setgid gives everything made in it group `suit-N`.
+
+- The program units and `file-driver@` get `UMask=0007`, so a file either
+  user makes stays readable and writable by the other. An editor's save
+  writes a temp file and renames it over; under `UMask=0077` that locked the
+  driver out.
+- The program units get `NoExecPaths=` on the root, so the loop's programs
+  can't run a file they wrote there (`./x.sh` is refused). `sh x.sh` still
+  runs: that is a listed program reading a file. A chmod syscall filter
+  would stop `chmod +x` itself, but it broke git, so it is out.
+- A file the driver writes is owned by `file-driver-suit-N`. The loop's
+  programs can change its contents through the group but can't `chmod` it.
+  They can still replace it, because they can write the folder.
+
+## What can still go wrong
+
+- **A write's result can be lost, but never its uncertainty.** If the
+  driver dies after its write and before its outcome, the airlock records
+  `StoppedPartway`, not what the write did. No write runs twice: a grant is
+  taken once, and a restarted driver takes only grants after its own
+  `serving`.
+- **A grant can outlive its trajectory.** A trajectory may close while its
+  suit's driver is still behind on grants, and the suit is then wiped and
+  worn by the next one. So infra must restart `file-driver@suit-N` when a
+  suit changes wearer. The new driver's `serving` then cuts off every older
+  grant, and the airlock answers those. Whether the suit handoff already
+  restarts it is unchecked.
+- **`serving` and `stopped` name their suit in the body.** The logbook does
+  not record who wrote an entry, so `file-driver-suit-16` could write
+  `serving` for suit-17. Every driver user runs the same trusted code, and
+  none is reachable by the loop's programs, so the design trusts them all
+  alike.
+- **A driver reads every entry.** `readers` gets the whole log, so a driver
+  sees other suits' grants, file text included. It acts only on its own.
 
 ## What each repo builds
 
-- **airlock**: the grant path above: its own case beside `_consider`,
-  grants counted as answered, `_decisionHash` cleared by the grant. The
-  sender table gives `file-request-granted` to `airlock` only.
-- **file grant feed** (new repo): the program above. Its routing needs each
-  proposal's trajectory stamp, the lookup from a grant's `proposed` to that
-  proposal (the same lookup `TrajectoryRouter` does for an outcome), the
-  suit map from `users-assigned-to-trajectory`, and each outcome's
-  `previous`. It does not need `TrajectoryRouter`'s per-trajectory
-  history. Its socket talks both ways and checks the caller's unit, where
-  `LoopFeeds` is subscribe-only, with access set by group. Whether any of
-  loop_launcher's code is taken out into a package both use is Nick's
-  call. Taking it out is a loop_launcher change. loop_launcher never holds
-  the right to write outcomes.
-- **the feed's wire to the driver**: how the feed marks which grant it
-  sends, and how the driver's answer names that grant back. The request
-  and the `Outcome` inside keep their encodings. Both programs depend on
-  this format, so it is a package of its own, not part of either.
-- **file_driver**: connects to `FILE_DRIVER_FEED` instead of listening on
-  `FILE_DRIVER_SOCKET`; the caller check moves to the feed's side. The
-  request and answer encodings do not change.
-- **infra**: user `file-grant-feed` in `readers` and `senders`; the sender
-  table gives it `outcome-of-proposed-action`; `InaccessiblePaths=` on both
-  program units; tmpfiles for `/run/file-grant-feed/suit-N`; a proof that a
-  process in `program-open@suit-16` can neither open the feed nor answer a
-  grant.
+- **airlock**: `suit` in the grant body; the serving state per suit; the
+  three answers above; and the sender-table rule that only the airlock
+  writes `file-request-granted`.
+- **file_driver**: no socket and no caller check. It writes `serving`,
+  subscribes, takes, carries out and answers; pings the watchdog; and has a
+  `stopped` command for `ExecStopPost=` that reads `$SERVICE_RESULT`. The
+  request and outcome encodings don't change. `FILE_DRIVER_SOCKET` and
+  `FILE_DRIVER_CALLER` go; `FILE_DRIVER_SUIT` and the logbook's sockets
+  come in.
+- **infra**: users `file-driver-suit-N` in `readers`, `senders` and
+  `suit-N`; their sender-table lines; `/srv/<root>/suit-N` at `2770`;
+  `UMask=0007`, `NoExecPaths=`, `WatchdogSec=`, `NotifyAccess=all`,
+  `WatchdogSignal=SIGKILL` and `ExecStopPost=` on the units above; a restart of `file-driver@suit-N`
+  when a suit changes wearer. The proof step "the file is suit-16's" becomes
+  owner `file-driver-suit-16`, group `suit-16`.
 - **logbook**: nothing.
+- **loop-launcher, agent_loop**: nothing. The outcome is the one they
+  already route and wait for.
 
 ## Checked on the box
 
-- enspyr-syd runs Linux 6.17, so the feed can use `SO_PEERPIDFD`.
-- A read-only `/run` does not stop `connect()` to a socket already there: a
-  transient unit with program-open@'s sandbox connected to a listener
-  under `/run`. A process running as suit-N passes the permission check on
-  a `suit-N` `0660` socket, so the only thing stopping it is the listener
-  checking who the caller is. That is why the feed must check the caller's
-  unit, and why its folder must also be hidden.
-- `InaccessiblePaths=` hides a folder from a program's own child processes.
-  A transient unit as suit-16, with `NoNewPrivileges=true` and
-  `ProtectControlGroups=true`, started `sh` → `sh` as the driver does. With
-  the setting, the folder shows as `d---------`, `ls` and `cat` are
-  refused, and `umount` from inside needs root. Without it, both work.
-- `ProtectControlGroups=true` is set in `file-driver@`, `program-contained@`
-  and `program-open@`, and reads `yes` on the box for suit-16's units.
+infra tested these on enspyr-syd:
+
+- With the root at `/srv`, `UMask=0007` and `NoExecPaths=`, git works,
+  `./x.sh` is refused and `sh x.sh` runs.
+- `ExecStopPost=` runs as the unit's user after a normal stop, a `kill -9`
+  and a watchdog kill, and `$SERVICE_RESULT` tells them apart.
+- `WatchdogSec=` with `systemd-notify` and `NotifyAccess=all` works. Dart
+  can't bind a Unix datagram socket on Linux or macOS.
+- A chmod syscall filter breaks git.
