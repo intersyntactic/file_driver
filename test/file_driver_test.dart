@@ -464,21 +464,27 @@ void main() {
     });
 
     test('refuses what is not a file request, and does nothing', () async {
-      for (final request in const [
-        '{"kind":"delete","path":"a"}',
-        '{"kind":"write","path":"a"}',
-        '{"kind":"read","path":3}',
-        '{"kind":"read","path":"a","extra":1}',
-        '{"kind":"read","path":"./a"}',
-        '{"kind":"write","file":{"path":"gone/../a","text":"x"}}',
-        '{"kind":"write","file":{"path":"/a","text":"x"}}',
-        'not json',
+      // Each with the field its refusal names, where it names one.
+      for (final (request, field) in const [
+        ('{"kind":"delete","path":"a"}', '`kind`'),
+        ('{"kind":"write","path":"a"}', null),
+        ('{"kind":"read","path":3}', '`path`'),
+        ('{"kind":"read","path":"a","extra":1}', '`extra`'),
+        ('{"kind":"read","path":"./a"}', '`path`'),
+        (
+          '{"kind":"write","file":{"path":"gone/../a","text":"x"}}',
+          '`file.path`',
+        ),
+        ('{"kind":"write","file":{"path":"/a","text":"x"}}', '`file.path`'),
+        ('not json', null),
       ]) {
         final outcome = decodeOutcome<Never>(
           jsonDecode(await raw(request)),
           (_, field) => throw FormatException(field),
         );
-        expect(nothingRan(outcome), startsWith('not a file request'));
+        final why = nothingRan(outcome);
+        expect(why, startsWith('not a file request'));
+        if (field != null) expect(why, contains(field), reason: request);
       }
       expect(root.listSync(), isEmpty);
     });
