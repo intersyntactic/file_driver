@@ -155,7 +155,7 @@ and the logbook would record a write that never happened.
 The driver does not get a user of its own. Files it writes would then be
 owned by that user rather than the suit, breaking infra's proof step "the
 file is suit-16's". Reads would also depend on group permissions in the
-home. The unit check already separates the driver from the agent.
+suit's root. The unit check already separates the driver from the agent.
 
 ## When a driver stops partway
 
