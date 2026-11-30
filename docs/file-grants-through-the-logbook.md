@@ -117,7 +117,7 @@ Two things that path owes:
 
 - **A grant counts as answered.** On start, the airlock rebuilds which
   proposals are already answered from every `outcome-of-proposed-action`'s
-  `proposed` (`airlock_subscriber.dart`, the `answered` set). It must read
+  `proposed` (`runAirlockService` in `airlock.dart`, the `answered` set). It must read
   each `file-request-granted`'s `proposed` too. Otherwise a restart between
   the grant and the feed's outcome decides the proposal again and writes a
   second grant, and the write may run twice. If the airlock restarts
