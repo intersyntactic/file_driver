@@ -452,6 +452,10 @@ void main() {
         '{"kind":"delete","path":"a"}',
         '{"kind":"write","path":"a"}',
         '{"kind":"read","path":3}',
+        '{"kind":"read","path":"a","extra":1}',
+        '{"kind":"read","path":"./a"}',
+        '{"kind":"write","file":{"path":"gone/../a","text":"x"}}',
+        '{"kind":"write","file":{"path":"/a","text":"x"}}',
         'not json',
       ]) {
         final outcome = decodeOutcome<Never>(

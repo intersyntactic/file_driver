@@ -14,7 +14,7 @@ import 'chmod.dart';
 /// The file driver: a service on a Unix socket that reads and writes files
 /// under its root, the suit's home, for the airlock's user alone.
 ///
-/// A caller connects, sends one [FileRequest] as JSON ([encodeFileRequest])
+/// A caller connects, sends one [FileRequest] as JSON ([FileRequest.toJson])
 /// and closes its side; the driver carries it out
 /// and answers one line, the [Outcome] (see [encodeOutcome]), and closes.
 /// Who is calling is read from the socket as the kernel reports it, never
@@ -144,22 +144,22 @@ final class FileDriver {
   Future<Object?> _answer(Uint8List bytes) async {
     final FileRequest request;
     try {
-      request = decodeFileRequest(jsonDecode(utf8.decode(bytes)));
+      request = FileRequest.fromJson(jsonDecode(utf8.decode(bytes)));
     } on FormatException catch (e) {
       return _nothingRan('not a file request: ${e.message}');
     }
     return switch (request) {
       ReadFileRequest(:final path) => encodeOutcome(
         await _read(path),
-        encodeReadResult,
+        (result) => result.toJson(),
       ),
       ReadFileBytesRequest(:final path) => encodeOutcome(
         await _readBytes(path),
-        encodeBytesReadResult,
+        (result) => result.toJson(),
       ),
       WriteFileRequest(:final file) => encodeOutcome(
         await _write(file),
-        encodeWrote,
+        (wrote) => wrote.toJson(),
       ),
     };
   }
