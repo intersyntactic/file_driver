@@ -467,7 +467,7 @@ void main() {
       // Each with the field its refusal names, where it names one.
       for (final (request, field) in const [
         ('{"kind":"delete","path":"a"}', '`kind`'),
-        ('{"kind":"write","path":"a"}', null),
+        ('{"kind":"write","path":"a"}', '`file`'),
         ('{"kind":"read","path":3}', '`path`'),
         ('{"kind":"read","path":"a","extra":1}', '`extra`'),
         ('{"kind":"read","path":"./a"}', '`path`'),
