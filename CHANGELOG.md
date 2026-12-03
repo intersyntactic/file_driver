@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1
+
+- Requires is_file_request_vocabulary `^0.2.1`, which refuses a write whose
+  text holds a lone surrogate, naming `file.text`. The driver wrote it as
+  U+FFFD, so the logbook and the disk disagreed. 0.7.0 refused such a
+  path already; this closes the text. Every request 0.7.1 still accepts
+  gets the same answer, byte for byte.
+
 ## 0.7.0
 
 - Requires is_file_request_vocabulary `^0.2.0` and is_relative_path_vocabulary
