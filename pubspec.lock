@@ -154,7 +154,7 @@ packages:
     source: hosted
     version: "1.1.0"
   is_content_id:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: is_content_id
       sha256: "40381247bf99e093eab9951d070ab2b416e526a9639ec85f80179ee26ef35e12"
@@ -173,12 +173,12 @@ packages:
     dependency: "direct main"
     description:
       name: is_logbook_client
-      sha256: d787e3c82729ead68d84381c29d2fc388d4905b848d234a4b520ebee1a0c8040
+      sha256: "3ac4c34bb4e142cf1bf2ed393c812fc856d26b6af539997efceee9578b0cc606"
       url: "https://pub.dev"
     source: hosted
-    version: "0.4.0"
+    version: "0.6.0"
   is_logbook_format:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: is_logbook_format
       sha256: "5ec58c64f526653f1447d3cde7266d2d0b5d083fccaf0362f0de8effab611747"
@@ -213,10 +213,10 @@ packages:
     dependency: transitive
     description:
       name: is_shapes
-      sha256: "8298504766690c9145284291da227d7571f5276c377566d7bc958d601992bd95"
+      sha256: c38cb295dca99350d6f0e1dd081e13bcbbfa7ed62b08d8960c7f4c8011c36162
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.3"
+    version: "0.7.1"
   lints:
     dependency: "direct dev"
     description:

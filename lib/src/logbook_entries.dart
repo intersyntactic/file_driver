@@ -1,7 +1,8 @@
 import 'dart:convert';
 
 import 'package:checked_json/checked_json.dart';
-import 'package:is_logbook_client/is_logbook_client.dart';
+import 'package:is_content_id/is_content_id.dart';
+import 'package:is_logbook_format/is_logbook_format.dart' show Kind;
 
 // These codecs are local until the four kinds move into a vocabulary both
 // the driver and the airlock read; the airlock keeps its own copy until then.
