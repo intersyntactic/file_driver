@@ -2,7 +2,7 @@
 
 intersyntactic's file driver: the service behind the airlock's
 `ReadsAndWritesFiles` (from [is_file_request_vocabulary](https://pub.dev/packages/is_file_request_vocabulary)).
-It reads and writes the files the airlock has decided, under the home of the
+It reads and writes the files the airlock has decided, under the root of the
 suit a trajectory's agent wears.
 
 - `read` returns the file's exact text, line endings and byte order mark

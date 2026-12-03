@@ -12,7 +12,7 @@ import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
 import 'chmod.dart';
 
 /// The file driver: a service on a Unix socket that reads and writes files
-/// under its root, the suit's home, for the airlock's user alone.
+/// under the suit's root, for the airlock's user alone.
 ///
 /// A caller connects, sends one [FileRequest] as JSON ([FileRequest.toJson])
 /// and closes its side; the driver carries it out
