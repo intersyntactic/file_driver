@@ -44,12 +44,16 @@ Future<void> main() async {
       _ => _fail('FILE_DRIVER_MAX_BYTES: not a number of bytes ($raw)'),
     },
   };
+  final files = FilesUnderRoot(root, maxBytes: maxBytes);
+  if (files.whyNothingCanBeOpened() case final why?) {
+    _fail('cannot open files beneath the root: $why');
+  }
   final writer = LogbookWriter(setting('FILE_DRIVER_LOGBOOK_WRITE_SOCKET'));
   final reader = LogbookReader(setting('FILE_DRIVER_LOGBOOK_READ_SOCKET'));
   final driver = FileDriver(
     suit: suit,
     run: run,
-    files: FilesUnderRoot(root, maxBytes: maxBytes),
+    files: files,
     writeEntry: writer.write,
     subscribe: reader.subscribe,
   );

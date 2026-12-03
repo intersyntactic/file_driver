@@ -418,7 +418,7 @@ void main() {
         root,
         writeFileBytes: (file, bytes) async {
           await writing.future;
-          await file.writeAsBytes(bytes);
+          file.writeAll(bytes);
         },
       );
       final driver = driverFor(files: files, elapsed: () => elapsed);

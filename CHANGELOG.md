@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.11.0
+
+- Every read and write opens its path from a handle on the root, and the
+  kernel resolves it beneath the root (`openat2` with `RESOLVE_BENEATH` on
+  Linux 5.6 or later, `O_RESOLVE_BENEATH` on macOS), refusing any step
+  above it in the same call as the open. A link swapped between a check and
+  the open can no longer lead out. No longer depends on is_path_confinement.
+- An absolute link is `NothingRan`, even one naming a place inside the
+  root. A relative link inside is followed as before.
+- A link to nothing is `NothingRan` for a write; it was replaced by a file.
+- A named pipe or device is `NothingRan` at once, read or write; a read of
+  a pipe waited for a writer.
+- A write makes only the folders it needs, records which ones it made, and
+  on failure removes only those, so a folder the loop's programs made
+  meanwhile stays.
+- Checking an existing file can be written no longer opens it to append,
+  which could create one removed in between.
+- The new text goes to one file created beside the target, which the rename
+  consumes: no `.file-driver-*` folder is ever made or left.
+- New files are `0660` and new folders `2770`, set by the driver, whatever
+  its umask.
+- The service exits 78 at start when the kernel can't open beneath the root
+  (an old kernel, or a system call filter without `openat2`).
+- `FilesUnderRoot`'s `writeFileBytes` takes an `OpenFile`, exported, in
+  place of a `File`.
+
 ## 0.10.0
 
 - Requires is_logbook_client `^0.7.0` and is_logbook_format `^0.2.0`.

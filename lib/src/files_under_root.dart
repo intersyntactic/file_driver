@@ -1,32 +1,32 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
-import 'package:is_path_confinement/is_path_confinement.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
 
-import 'chmod.dart';
+import 'kernel_files.dart';
 
 /// Reads and writes files under one suit's root.
 ///
 /// The driver runs as a user in the suit's group, so a read or write can
-/// reach what that group can and no more: that is the wall. A path that
-/// leaves the root, by its text or through a symlink, is also [NothingRan] at
-/// the moment of reading or writing, but that guards against mistakes only,
-/// since a link can be swapped between the check and the open.
+/// reach what that group can and no more: that is the wall. Within it, every
+/// open starts from a handle on the root and the kernel resolves the path,
+/// following links but refusing any that lead above the root, so a path
+/// that leaves it, by its text or through a link, is [NothingRan] even when
+/// a link is swapped in between.
 final class FilesUnderRoot implements ReadsAndWritesFiles {
   /// [writeFileBytes] puts a write's bytes in its new file, flushed to disk
   /// by default.
   FilesUnderRoot(
     this.root, {
     this.maxBytes = defaultMaxBytes,
-    Future<void> Function(File file, List<int> bytes)? writeFileBytes,
+    Future<void> Function(OpenFile file, Uint8List bytes)? writeFileBytes,
   }) : _writeFileBytes =
-           writeFileBytes ??
-           ((file, bytes) => file.writeAsBytes(bytes, flush: true));
+           writeFileBytes ?? ((file, bytes) async => file.writeAll(bytes));
 
   final Directory root;
 
@@ -34,9 +34,39 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
   /// byte is recorded.
   final int maxBytes;
 
-  final Future<void> Function(File file, List<int> bytes) _writeFileBytes;
+  final Future<void> Function(OpenFile file, Uint8List bytes) _writeFileBytes;
 
   static const defaultMaxBytes = 8 << 20;
+
+  /// The permission bits of a file a write makes where there was none:
+  /// the suit's group can read and write it, whatever the driver's umask.
+  static const newFileMode = 0x1B0; // 0660
+
+  /// The permission bits of a folder a write makes: as [newFileMode], and
+  /// setgid, so what is made in it takes the suit's group.
+  static const newFolderMode = 0x5F8; // 2770
+
+  static final _stagedNames = Random.secure();
+
+  /// Why [root] cannot be opened beneath, as every read and write is, or
+  /// null when it can. A kernel without the call, or a sandbox that blocks
+  /// it, would otherwise make every grant [NothingRan], quietly.
+  String? whyNothingCanBeOpened() {
+    OpenFolder? top;
+    OpenFolder? again;
+    try {
+      top = OpenFolder.at(root.absolute.path);
+      again = top.folderBeneath('');
+      return null;
+    } on LeavesTheFolder catch (e) {
+      return '$e';
+    } on FileSystemException catch (e) {
+      return '${root.path}: ${e.osError?.message ?? e.message}';
+    } finally {
+      again?.close();
+      top?.close();
+    }
+  }
 
   /// The encoded outcome of [request]: what the outcome entry's `result`
   /// holds.
@@ -85,34 +115,38 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
   }
 
   /// The file's exact bytes; [NothingRan] when it holds more than
-  /// [maxBytes]. A read changes nothing, so every failure is [NothingRan].
+  /// [maxBytes] or is not a regular file. A read changes nothing, so every
+  /// failure is [NothingRan].
   @override
   Future<Outcome<BytesReadResult>> readBytes(RelativePath path) async {
-    final file = _resolve(path);
-    if (file == null) return NothingRan(_outside(path));
-    if (_isFolder(file)) return NothingRan('$path is a folder');
+    OpenFolder? top;
+    OpenFile? file;
     try {
-      final opened = await file.open();
-      try {
-        // Read one byte past the cap rather than trust a size taken before
-        // the read: the file can grow in between.
-        final bytes = BytesBuilder(copy: false);
-        while (bytes.length <= maxBytes) {
-          final chunk = await opened.read(maxBytes + 1 - bytes.length);
-          if (chunk.isEmpty) break;
-          bytes.add(chunk);
-        }
-        if (bytes.length > maxBytes) {
-          return NothingRan('$path is larger than $maxBytes bytes');
-        }
-        return Ran(ReadBytes(bytes.takeBytes()));
-      } finally {
-        await opened.close();
+      top = OpenFolder.at(root.absolute.path);
+      file = top.fileBeneath(path.value, forWriting: false);
+      switch (file.stat().kind) {
+        case OpenedKind.folder:
+          return NothingRan('$path is a folder');
+        case OpenedKind.other:
+          return NothingRan('$path is not a regular file');
+        case OpenedKind.regularFile:
+          // Read one byte past the cap rather than trust a size taken before
+          // the read: the file can grow in between.
+          final bytes = file.readUpTo(maxBytes + 1);
+          if (bytes.length > maxBytes) {
+            return NothingRan('$path is larger than $maxBytes bytes');
+          }
+          return Ran(ReadBytes(bytes));
       }
+    } on LeavesTheFolder {
+      return NothingRan(_outside(path));
     } on PathNotFoundException {
       return const Ran(ReadMissing());
     } on FileSystemException catch (e) {
       return NothingRan(_failed(path, e));
+    } finally {
+      file?.close();
+      top?.close();
     }
   }
 
@@ -122,128 +156,176 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
   /// over it, so a reader sees the whole old file or the whole new one,
   /// never a part. The new file takes the old one's read, write and execute
   /// bits, never setuid, setgid or sticky: the new file is the driver's, and
-  /// a setuid bit would make it run as the driver. A link inside the root is
-  /// written through rather than replaced, and a file the driver cannot
-  /// write is [NothingRan].
+  /// a setuid bit would make it run as the driver. A file with no old one
+  /// gets [newFileMode]. A link inside the root is written through rather
+  /// than replaced; a link to nothing, and a file the driver cannot write,
+  /// are [NothingRan].
   ///
-  /// A write that fails removes the folders it made, so it can answer
-  /// [NothingRan]; one it could not remove makes it [StoppedPartway].
+  /// A write that fails removes the folders it made, and only those, so it
+  /// can answer [NothingRan]; one it could not remove makes it
+  /// [StoppedPartway].
   @override
   Future<Outcome<Wrote>> write(FileText file) async {
     final path = file.path;
-    final resolved = _resolve(path);
-    if (resolved == null) return NothingRan(_outside(path));
-    if (_isFolder(resolved)) return NothingRan('$path is a folder');
+    if (path.value.isEmpty) return NothingRan('$path is a folder');
     final bytes = utf8.encode(file.text);
     if (bytes.length > maxBytes) {
       return NothingRan('the text for $path is larger than $maxBytes bytes');
     }
-    var made = const <Directory>[];
-    Directory? scratch;
+    final opened = <OpenFolder>[];
+    // The file the write replaces, or a link there leads to.
+    OpenFile? old;
+    final made = <_MadeFolder>[];
+    OpenFolder? stagedIn;
+    String? staged;
     try {
-      final replaced = await resolved.exists();
-      final target = replaced
-          ? File(await resolved.resolveSymbolicLinks())
-          : resolved;
-      int? mode;
-      if (replaced) {
-        // Opening to append changes nothing, and fails as the write would
-        // have on a file the suit cannot write.
-        await (await target.open(mode: FileMode.append)).close();
-        mode = (await target.stat()).mode & 0x1FF;
-      }
-      made = await _missingFolders(target.parent);
-      await target.parent.create(recursive: true);
-      // A folder of its own, made with a name no other file has, beside the
-      // target so the rename stays on one filesystem.
-      scratch = await target.parent.createTemp('.file-driver-');
-      final next = File('${scratch.path}/next');
-      await _writeFileBytes(next, bytes);
-      if (mode != null && !chmod(next.path, mode)) {
-        throw FileSystemException('could not keep its permissions');
-      }
-      await next.rename(target.path);
-      await _removeScratch(scratch);
-      return Ran(Wrote(replaced: replaced));
-    } on FileSystemException catch (e) {
-      final left = [
-        if (!await _removeScratch(scratch)) scratch!,
-        ...await _removeEmpty(made),
-      ];
-      final why = _failed(path, e);
-      if (left.isEmpty) return NothingRan(why);
-      final shown = left.map((folder) => _shown(folder)).join(', ');
-      return StoppedPartway(
-        why: '$why; it left behind $shown, which it could not remove',
-        done: null,
-      );
-    }
-  }
+      final top = OpenFolder.at(root.absolute.path);
+      opened.add(top);
+      final segments = path.value.split('/');
+      final name = segments.removeLast();
 
-  /// [folder] and each folder above it that doesn't exist yet, deepest
-  /// first: the ones creating [folder] will make.
-  static Future<List<Directory>> _missingFolders(Directory folder) async {
-    final missing = <Directory>[];
-    for (var d = folder; !await d.exists(); d = d.parent) {
-      missing.add(d);
-    }
-    return missing;
-  }
+      var folder = top;
+      var under = '';
+      for (final segment in segments) {
+        under = under.isEmpty ? segment : '$under/$segment';
+        var madeIt = false;
+        OpenFolder next;
+        try {
+          next = top.folderBeneath(under);
+        } on PathNotFoundException {
+          // False when another writer made it first: not this write's to
+          // remove.
+          madeIt = folder.makeFolderHere(segment, newFolderMode);
+          if (madeIt) {
+            made.add((inFolder: folder, name: segment, under: under));
+          }
+          next = top.folderBeneath(under);
+        }
+        opened.add(next);
+        if (madeIt) next.setMode(newFolderMode);
+        folder = next;
+      }
 
-  /// Removes each of [folders], deepest first, only while it is empty, so
-  /// nothing another write put there goes; the ones still there.
-  static Future<List<Directory>> _removeEmpty(List<Directory> folders) async {
-    final left = <Directory>[];
-    for (final folder in folders) {
+      // Where the bytes go: the name itself, or where a link there leads.
+      var into = folder;
+      var target = name;
       try {
-        await folder.delete();
+        if (folder.isLinkHere(name)) {
+          final linked = under.isEmpty ? name : '$under/$name';
+          try {
+            old = top.fileBeneath(linked, forWriting: true);
+          } on PathNotFoundException {
+            throw _Refused('$path is a link to nothing');
+          }
+          final real = top.whereBeneath(old);
+          if (real == null) throw LeavesTheFolder(linked);
+          final slash = real.lastIndexOf('/');
+          into = top.folderBeneath(slash < 0 ? '' : real.substring(0, slash));
+          opened.add(into);
+          target = real.substring(slash + 1);
+        } else {
+          // Opening to write changes nothing, never creates, and fails as
+          // the write would on a file the suit cannot write.
+          old = folder.fileHere(name, forWriting: true);
+        }
       } on PathNotFoundException {
-        // Never made, so nothing is left.
-      } on FileSystemException {
-        left.add(folder);
+        old = null;
+      } on FileSystemException catch (e) {
+        if (e.osError?.errorCode != _isAFolder) rethrow;
+        throw _Refused('$path is a folder');
+      }
+
+      int? mode;
+      if (old case final existing?) {
+        final stat = existing.stat();
+        switch (stat.kind) {
+          case OpenedKind.folder:
+            throw _Refused('$path is a folder');
+          case OpenedKind.other:
+            throw _Refused('$path is not a regular file');
+          case OpenedKind.regularFile:
+            mode = stat.mode & 0x1FF;
+        }
+      }
+
+      final stagedName =
+          '.file-driver-${_stagedNames.nextInt(1 << 32).toRadixString(16)}';
+      // Only the driver can open it until its bytes are all there.
+      final next = into.createFileHere(stagedName, 0x180);
+      stagedIn = into;
+      staged = stagedName;
+      try {
+        await _writeFileBytes(next, bytes);
+        next.setMode(mode ?? newFileMode);
+      } finally {
+        next.close();
+      }
+      into.renameHere(stagedName, target);
+      staged = null;
+      return Ran(Wrote(replaced: mode != null));
+    } on _Refused catch (e) {
+      return _undo(e.why, stagedIn, staged, made);
+    } on LeavesTheFolder {
+      return _undo(_outside(path), stagedIn, staged, made);
+    } on FileSystemException catch (e) {
+      return _undo(_failed(path, e), stagedIn, staged, made);
+    } finally {
+      old?.close();
+      for (final folder in opened) {
+        folder.close();
       }
     }
-    return left;
   }
 
-  /// Removes a write's [scratch] folder and what is in it; false when it
-  /// is still there.
-  static Future<bool> _removeScratch(Directory? scratch) async {
-    if (scratch == null) return true;
-    try {
-      await scratch.delete(recursive: true);
-      return true;
-    } on FileSystemException catch (e) {
-      stderr.writeln(
-        'is_file_driver: could not remove ${scratch.path}: '
-        '${e.osError?.message ?? e.message}',
-      );
-      return false;
+  /// Removes the staged file and the folders a failed write made, deepest
+  /// first and only while empty, so nothing another write put there goes;
+  /// [StoppedPartway] when anything is left.
+  static Outcome<Wrote> _undo(
+    String why,
+    OpenFolder? stagedIn,
+    String? staged,
+    List<_MadeFolder> made,
+  ) {
+    final left = <String>[];
+    if (stagedIn != null && staged != null) {
+      try {
+        stagedIn.removeFileHere(staged);
+      } on FileSystemException catch (e) {
+        stderr.writeln('is_file_driver: could not remove $staged: $e');
+        left.add(staged);
+      }
     }
+    for (final (:inFolder, :name, :under) in made.reversed) {
+      try {
+        inFolder.removeFolderHere(name);
+      } on PathNotFoundException {
+        // Gone already, so nothing is left.
+      } on FileSystemException {
+        left.add(under);
+      }
+    }
+    if (left.isEmpty) return NothingRan(why);
+    return StoppedPartway(
+      why: '$why; it left behind ${left.join(', ')}, which it could not remove',
+      done: null,
+    );
   }
 
-  /// [folder]'s path under [root], or its whole path when it isn't there.
-  String _shown(Directory folder) {
-    final prefix = '${root.absolute.path}/';
-    return folder.path.startsWith(prefix)
-        ? folder.path.substring(prefix.length)
-        : folder.path;
-  }
-
-  /// [path] under [root], or null when it resolves outside it. Both sides
-  /// are resolved to real paths, so a symlink that leads out is outside.
-  File? _resolve(RelativePath path) {
-    final joined = path.value.isEmpty
-        ? root.absolute.path
-        : '${root.absolute.path}/${path.value}';
-    return isInsideTree(root, joined) ? File(joined) : null;
-  }
-
-  static bool _isFolder(File file) =>
-      FileSystemEntity.typeSync(file.path) == FileSystemEntityType.directory;
+  static const _isAFolder = 21; // EISDIR, the same on Linux and macOS
 
   static String _outside(RelativePath path) => '$path is outside the root';
 
   static String _failed(RelativePath path, FileSystemException e) =>
       '$path: ${e.osError?.message ?? e.message}';
+}
+
+/// A folder a write made: the folder it is in, its name there, and its path
+/// under the root.
+typedef _MadeFolder = ({OpenFolder inFolder, String name, String under});
+
+/// A write the driver will not make, for [why].
+final class _Refused implements Exception {
+  const _Refused(this.why);
+
+  final String why;
 }

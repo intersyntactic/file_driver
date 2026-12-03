@@ -11,12 +11,15 @@ suit's root, and records each outcome itself. The design is
 - `write` writes the text as UTF-8, creating the folders it is in, and says
   whether it replaced a file. It writes a new file beside the old one and
   renames it over, so a reader sees the whole old file or the whole new
-  one. The new file keeps the old one's permissions, a link inside the root
-  is written through and kept, and a file the driver cannot write is
-  `NothingRan`.
-- A write that fails removes the folders it made, so it answers
-  `NothingRan`. If one of them can't be removed (something else has been
-  put in it since), it answers `StoppedPartway`, naming the folders it left.
+  one. The new file keeps the old one's permissions, never setuid, setgid or
+  sticky; a file with no old one is `0660` and a folder it makes is `2770`,
+  whatever the umask. A relative link inside the root is written through and
+  kept. A link to nothing, a file the driver cannot write, and anything that
+  isn't a regular file (a named pipe, a device) are `NothingRan`.
+- A write that fails removes the folders it made, and only those, so it
+  answers `NothingRan`. If one of them can't be removed (something else has
+  been put in it since), it answers `StoppedPartway`, naming the folders it
+  left.
 - A file holding more than the cap (`FILE_DRIVER_MAX_BYTES`, 8 MiB unless
   set) is `NothingRan`, and so is a text that large: every byte is recorded.
 - A grant whose request doesn't decode strictly (an unknown key, a path not
@@ -49,13 +52,16 @@ group. That group is the wall: a read or write reaches what the group can
 and no more. The loop's programs run as `suit-N`, which can neither read
 grants nor write answers, since the logbook refuses them both.
 
-The airlock refuses a path whose text leaves the root. This driver refuses
-one that leaves it through a symlink, at the moment it reads or writes, by
-resolving the path to a real one with `isInsideTree` from
-[is_path_confinement](https://pub.dev/packages/is_path_confinement). That
-check guards against mistakes; it is not the wall. A link can be swapped
-between the check and the open, which is why one driver runs per suit, and
-not one privileged driver for every suit.
+The airlock refuses a path whose text leaves the root. Within the group's
+reach, this driver opens every path from a handle on the root and lets the
+kernel resolve it: `openat2` with `RESOLVE_BENEATH` on Linux (5.6 or later),
+`openat` with `O_RESOLVE_BENEATH` on macOS. The kernel follows each link but
+refuses any step above the root, by `..` or through a link, in the same call
+that opens the file, so a link swapped in between can't lead out. It
+refuses every absolute link too, even one naming a place inside the root:
+that text names where the root happens to be mounted. The service checks the
+call works when it starts, and exits 78 if it doesn't, rather than answer
+every grant `NothingRan`.
 
 ## Running it
 
@@ -67,10 +73,11 @@ as `file-driver-suit-N`, with:
 - `FILE_DRIVER_LOGBOOK_WRITE_SOCKET` and `FILE_DRIVER_LOGBOOK_READ_SOCKET`:
   the logbook's sockets;
 - `FILE_DRIVER_MAX_BYTES`: optional, the cap above;
-- `UMask=0007`: the driver and the loop's programs are different users in
-  the suit's group, so what one makes must stay readable and writable by
-  the group. Under the usual `0022`, a file the driver writes would be one
-  the loop's programs can't change;
+- `UMask=0007` on the program units: the driver and the loop's programs are
+  different users in the suit's group, so what one makes must stay readable
+  and writable by the group. The driver sets its own files' and folders'
+  permissions, so its umask doesn't matter;
+- a system call filter, if the unit has one, that allows `openat2`;
 - `WatchdogSec=` (at least a second), `NotifyAccess=all` and
   `WatchdogSignal=SIGKILL`: it tells systemd it is alive at half that
   interval, through `systemd-notify`, and stops telling it once starting,

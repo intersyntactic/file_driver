@@ -1,0 +1,519 @@
+import 'dart:ffi' as ffi;
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+
+/// An open beneath a folder that resolved above it, by `..` or through a
+/// link: the kernel refused it.
+final class LeavesTheFolder implements Exception {
+  const LeavesTheFolder(this.path);
+
+  final String path;
+
+  @override
+  String toString() => '$path leaves the folder it was opened beneath';
+}
+
+/// What an opened descriptor is.
+enum OpenedKind { folder, regularFile, other }
+
+/// A folder this process holds open. Paths opened from it are resolved by
+/// the kernel, which follows links but refuses any step above the folder, so
+/// no link swapped in between a check and an open can lead out.
+final class OpenFolder {
+  OpenFolder._(this._descriptor);
+
+  /// The folder at [absolutePath], following links on the way to it.
+  factory OpenFolder.at(String absolutePath) => OpenFolder._(
+    _withNative(absolutePath, (p) {
+      final fd = _openat(_atCurrentFolder, p, _flags.directory, 0);
+      final errno = _errnoAfter(fd);
+      return fd >= 0 ? fd : _throw(errno, 'open', absolutePath);
+    }),
+  );
+
+  final int _descriptor;
+
+  /// [path] beneath this folder, links followed, as a folder; the empty path
+  /// is this folder again.
+  OpenFolder folderBeneath(String path) =>
+      OpenFolder._(_openBeneath(path, _flags.directory));
+
+  /// [path] beneath this folder, links followed. For writing, the open never
+  /// creates a file and fails as a write would on one this process cannot
+  /// write. A named pipe opens without waiting for its other end.
+  OpenFile fileBeneath(String path, {required bool forWriting}) => OpenFile._(
+    _openBeneath(
+      path,
+      (forWriting ? _writeOnly : _readOnly) | _flags.nonBlocking,
+    ),
+  );
+
+  /// [name], directly in this folder, never through a link: a link there is
+  /// an error.
+  OpenFile fileHere(String name, {required bool forWriting}) => OpenFile._(
+    _openHere(
+      name,
+      (forWriting ? _writeOnly : _readOnly) |
+          _flags.nonBlocking |
+          _flags.noFollow,
+      0,
+    ),
+  );
+
+  /// A new file named [name] in this folder with permission bits [mode];
+  /// an error when anything, a link included, already has that name.
+  OpenFile createFileHere(String name, int mode) => OpenFile._(
+    _openHere(
+      name,
+      _writeOnly | _flags.create | _flags.exclusive | _flags.noFollow,
+      mode,
+    ),
+  );
+
+  /// Whether [name] in this folder is a symbolic link.
+  bool isLinkHere(String name) => _withNative(name, (p) {
+    final buffer = malloc<ffi.Uint8>(1);
+    try {
+      final n = _readlinkat(_descriptor, p, buffer, 1);
+      final errno = _errnoAfter(n);
+      if (n >= 0) return true;
+      // Not a link, or nothing there at all.
+      if (errno == _invalidArgument || errno == _noSuchFile) return false;
+      _throw(errno, 'readlink', name);
+    } finally {
+      malloc.free(buffer);
+    }
+  });
+
+  /// Makes a folder named [name] in this folder; false when something with
+  /// that name was already there, so this call made nothing.
+  bool makeFolderHere(String name, int mode) => _withNative(name, (p) {
+    final result = _mkdirat(_descriptor, p, mode);
+    final errno = _errnoAfter(result);
+    if (result == 0) return true;
+    if (errno == _alreadyExists) return false;
+    _throw(errno, 'mkdir', name);
+  });
+
+  /// Removes the empty folder [name] in this folder.
+  void removeFolderHere(String name) => _withNative(name, (p) {
+    final result = _unlinkat(_descriptor, p, _flags.removeFolder);
+    final errno = _errnoAfter(result);
+    if (result != 0) _throw(errno, 'rmdir', name);
+  });
+
+  /// Removes the file [name] in this folder.
+  void removeFileHere(String name) => _withNative(name, (p) {
+    final result = _unlinkat(_descriptor, p, 0);
+    final errno = _errnoAfter(result);
+    if (result != 0) _throw(errno, 'unlink', name);
+  });
+
+  /// Renames [from] to [to], both in this folder, replacing what [to] was.
+  void renameHere(String from, String to) => _withNative(
+    from,
+    (f) => _withNative(to, (t) {
+      final result = _renameat(_descriptor, f, _descriptor, t);
+      final errno = _errnoAfter(result);
+      if (result != 0) _throw(errno, 'rename', to);
+    }),
+  );
+
+  /// Where [file] really is, beneath this folder, links resolved; null when
+  /// it is not beneath it.
+  String? whereBeneath(OpenFile file) {
+    final folder = '${_realPath(_descriptor)}/';
+    final real = _realPath(file._descriptor);
+    return real.startsWith(folder) ? real.substring(folder.length) : null;
+  }
+
+  void setMode(int mode) => _setMode(_descriptor, mode);
+
+  void close() => _close(_descriptor);
+
+  int _openBeneath(String path, int flags) =>
+      _withNative(path.isEmpty ? '.' : path, (p) {
+        // Linux refuses with EAGAIN when a rename elsewhere races a `..`
+        // step; a fresh try sees the settled tree.
+        for (var attempt = 0; ; attempt++) {
+          final fd = _openUnder(_descriptor, p, flags | _flags.closeOnExec);
+          final errno = _errnoAfter(fd);
+          if (fd >= 0) return fd;
+          if (errno == _flags.leavesTheFolder) throw LeavesTheFolder(path);
+          if (errno == _flags.tryAgain && attempt < 8) continue;
+          _throw(errno, 'open', path);
+        }
+      });
+
+  int _openHere(String name, int flags, int mode) => _withNative(name, (p) {
+    final fd = _openat(_descriptor, p, flags | _flags.closeOnExec, mode);
+    final errno = _errnoAfter(fd);
+    return fd >= 0 ? fd : _throw(errno, 'open', name);
+  });
+}
+
+/// A file this process holds open.
+final class OpenFile {
+  OpenFile._(this._descriptor);
+
+  final int _descriptor;
+
+  /// What this is, and its permission bits.
+  ({OpenedKind kind, int mode}) stat() {
+    final mode = _modeOf(_descriptor);
+    return (
+      kind: switch (mode & _typeMask) {
+        _folderType => OpenedKind.folder,
+        _regularType => OpenedKind.regularFile,
+        _ => OpenedKind.other,
+      },
+      mode: mode & 0xFFF,
+    );
+  }
+
+  /// Every byte from here to the end, or the first [limit] when there are
+  /// more.
+  Uint8List readUpTo(int limit) {
+    final buffer = malloc<ffi.Uint8>(limit == 0 ? 1 : limit);
+    try {
+      var filled = 0;
+      while (filled < limit) {
+        final n = _read(_descriptor, buffer + filled, limit - filled);
+        final errno = _errnoAfter(n);
+        if (n == 0) break;
+        if (n > 0) {
+          filled += n;
+        } else if (errno != _interrupted) {
+          _throw(errno, 'read', '');
+        }
+      }
+      return Uint8List.fromList(buffer.asTypedList(filled));
+    } finally {
+      malloc.free(buffer);
+    }
+  }
+
+  /// Writes all of [bytes] and flushes them to the disk.
+  void writeAll(List<int> bytes) {
+    final buffer = malloc<ffi.Uint8>(bytes.isEmpty ? 1 : bytes.length);
+    try {
+      buffer.asTypedList(bytes.length).setAll(0, bytes);
+      var written = 0;
+      while (written < bytes.length) {
+        final n = _write(_descriptor, buffer + written, bytes.length - written);
+        final errno = _errnoAfter(n);
+        if (n >= 0) {
+          written += n;
+        } else if (errno != _interrupted) {
+          _throw(errno, 'write', '');
+        }
+      }
+    } finally {
+      malloc.free(buffer);
+    }
+    final result = _fsync(_descriptor);
+    final errno = _errnoAfter(result);
+    if (result != 0) _throw(errno, 'fsync', '');
+  }
+
+  void setMode(int mode) => _setMode(_descriptor, mode);
+
+  void close() => _close(_descriptor);
+}
+
+const _readOnly = 0;
+const _writeOnly = 1;
+const _noSuchFile = 2;
+const _interrupted = 4;
+const _alreadyExists = 17;
+const _invalidArgument = 22;
+const _typeMask = 0xF000;
+const _folderType = 0x4000;
+const _regularType = 0x8000;
+
+/// The values this kernel gives the flags and errors that differ by system.
+typedef _Flags = ({
+  int nonBlocking,
+  int create,
+  int exclusive,
+  int directory,
+  int noFollow,
+  int closeOnExec,
+  int removeFolder,
+  int leavesTheFolder,
+  int tryAgain,
+  int atCurrentFolder,
+});
+
+/// From each system's headers.
+final _Flags _flags = switch (ffi.Abi.current()) {
+  ffi.Abi.linuxX64 => _linux(directory: 0x10000, noFollow: 0x20000),
+  ffi.Abi.linuxArm64 => _linux(directory: 0x4000, noFollow: 0x8000),
+  ffi.Abi.macosArm64 || ffi.Abi.macosX64 => (
+    nonBlocking: 0x4,
+    create: 0x200,
+    exclusive: 0x800,
+    directory: 0x100000,
+    noFollow: 0x100,
+    closeOnExec: 0x1000000,
+    removeFolder: 0x80,
+    leavesTheFolder: 107, // ENOTCAPABLE
+    tryAgain: 35,
+    atCurrentFolder: -2,
+  ),
+  final abi => throw UnsupportedError('is_file_driver does not run on $abi'),
+};
+
+_Flags _linux({required int directory, required int noFollow}) => (
+  nonBlocking: 0x800,
+  create: 0x40,
+  exclusive: 0x80,
+  directory: directory,
+  noFollow: noFollow,
+  closeOnExec: 0x80000,
+  removeFolder: 0x200,
+  leavesTheFolder: 18, // EXDEV
+  tryAgain: 11,
+  atCurrentFolder: -100,
+);
+
+final int _atCurrentFolder = _flags.atCurrentFolder;
+
+final bool _isLinux = Platform.isLinux;
+
+final ffi.DynamicLibrary _libc = ffi.DynamicLibrary.process();
+
+/// The calling thread's errno after a call that returned [result]. Each
+/// call that sets it is a leaf call, which never stops for the runtime, and
+/// this runs in the next statement, before anything allocates, so no
+/// collection can run in between and change it.
+int _errnoAfter(int result) => result < 0 ? _errno().value : 0;
+
+final ffi.Pointer<ffi.Int32> Function() _errno = _libc
+    .lookupFunction<
+      ffi.Pointer<ffi.Int32> Function(),
+      ffi.Pointer<ffi.Int32> Function()
+    >(_isLinux ? '__errno_location' : '__error', isLeaf: true);
+
+final int Function(int, ffi.Pointer<Utf8>, int, int) _openat = _libc
+    .lookupFunction<
+      ffi.Int Function(
+        ffi.Int,
+        ffi.Pointer<Utf8>,
+        ffi.Int,
+        ffi.VarArgs<(ffi.UnsignedInt,)>,
+      ),
+      int Function(int, ffi.Pointer<Utf8>, int, int)
+    >('openat', isLeaf: true);
+
+/// Opens [path] beneath [folder]: Darwin's `O_RESOLVE_BENEATH`, or Linux's
+/// `openat2` with `RESOLVE_BENEATH`, which glibc has no wrapper for.
+final int Function(int folder, ffi.Pointer<Utf8> path, int flags) _openUnder =
+    _isLinux
+    ? _openat2
+    : (folder, path, flags) => _openat(folder, path, flags | 0x1000, 0);
+
+int _openat2(int folder, ffi.Pointer<Utf8> path, int flags) {
+  // struct open_how { u64 flags; u64 mode; u64 resolve; }
+  final how = calloc<ffi.Uint64>(3);
+  try {
+    how[0] = flags;
+    // RESOLVE_NO_MAGICLINKS | RESOLVE_BENEATH
+    how[2] = 0x02 | 0x08;
+    return _syscall(437, folder, path, how, 24);
+  } finally {
+    calloc.free(how);
+  }
+}
+
+final int Function(int, int, ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint64>, int)
+_syscall = _libc
+    .lookupFunction<
+      ffi.Long Function(
+        ffi.Long,
+        ffi.VarArgs<
+          (ffi.Long, ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint64>, ffi.Long)
+        >,
+      ),
+      int Function(int, int, ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint64>, int)
+    >('syscall', isLeaf: true);
+
+final int Function(int, ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint8>, int)
+_readlinkat = _libc
+    .lookupFunction<
+      ffi.Long Function(
+        ffi.Int,
+        ffi.Pointer<Utf8>,
+        ffi.Pointer<ffi.Uint8>,
+        ffi.Size,
+      ),
+      int Function(int, ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint8>, int)
+    >('readlinkat', isLeaf: true);
+
+// mode_t is 32 bits on Linux and 16 on macOS, where a mode, which fits in
+// 16, passed as 32 reads the same.
+final int Function(int, ffi.Pointer<Utf8>, int) _mkdirat = _libc
+    .lookupFunction<
+      ffi.Int Function(ffi.Int, ffi.Pointer<Utf8>, ffi.Uint32),
+      int Function(int, ffi.Pointer<Utf8>, int)
+    >('mkdirat', isLeaf: true);
+
+final int Function(int, ffi.Pointer<Utf8>, int) _unlinkat = _libc
+    .lookupFunction<
+      ffi.Int Function(ffi.Int, ffi.Pointer<Utf8>, ffi.Int),
+      int Function(int, ffi.Pointer<Utf8>, int)
+    >('unlinkat', isLeaf: true);
+
+final int Function(int, ffi.Pointer<Utf8>, int, ffi.Pointer<Utf8>) _renameat =
+    _libc.lookupFunction<
+      ffi.Int Function(ffi.Int, ffi.Pointer<Utf8>, ffi.Int, ffi.Pointer<Utf8>),
+      int Function(int, ffi.Pointer<Utf8>, int, ffi.Pointer<Utf8>)
+    >('renameat', isLeaf: true);
+
+final int Function(int, ffi.Pointer<ffi.Uint8>, int) _read = _libc
+    .lookupFunction<
+      ffi.Long Function(ffi.Int, ffi.Pointer<ffi.Uint8>, ffi.Size),
+      int Function(int, ffi.Pointer<ffi.Uint8>, int)
+    >('read', isLeaf: true);
+
+final int Function(int, ffi.Pointer<ffi.Uint8>, int) _write = _libc
+    .lookupFunction<
+      ffi.Long Function(ffi.Int, ffi.Pointer<ffi.Uint8>, ffi.Size),
+      int Function(int, ffi.Pointer<ffi.Uint8>, int)
+    >('write', isLeaf: true);
+
+final int Function(int) _fsync = _libc
+    .lookupFunction<ffi.Int Function(ffi.Int), int Function(int)>(
+      'fsync',
+      isLeaf: true,
+    );
+
+final int Function(int) _closeNative = _libc
+    .lookupFunction<ffi.Int Function(ffi.Int), int Function(int)>(
+      'close',
+      isLeaf: true,
+    );
+
+final int Function(int, int) _fchmod = _libc
+    .lookupFunction<
+      ffi.Int Function(ffi.Int, ffi.Uint32),
+      int Function(int, int)
+    >('fchmod', isLeaf: true);
+
+final ffi.Pointer<Utf8> Function(int) _strerror = _libc
+    .lookupFunction<
+      ffi.Pointer<Utf8> Function(ffi.Int),
+      ffi.Pointer<Utf8> Function(int)
+    >('strerror', isLeaf: true);
+
+/// `statx`, whose layout is the same on every Linux architecture, unlike
+/// `struct stat`.
+final int Function(int, ffi.Pointer<Utf8>, int, int, ffi.Pointer<ffi.Uint8>)
+_statx = _libc
+    .lookupFunction<
+      ffi.Int Function(
+        ffi.Int,
+        ffi.Pointer<Utf8>,
+        ffi.Int,
+        ffi.UnsignedInt,
+        ffi.Pointer<ffi.Uint8>,
+      ),
+      int Function(int, ffi.Pointer<Utf8>, int, int, ffi.Pointer<ffi.Uint8>)
+    >('statx', isLeaf: true);
+
+/// Darwin's `fstat`; on Intel the 64-bit-inode layout has its own name.
+final int Function(int, ffi.Pointer<ffi.Uint8>) _fstat = _libc
+    .lookupFunction<
+      ffi.Int Function(ffi.Int, ffi.Pointer<ffi.Uint8>),
+      int Function(int, ffi.Pointer<ffi.Uint8>)
+    >(
+      ffi.Abi.current() == ffi.Abi.macosX64 ? r'fstat$INODE64' : 'fstat',
+      isLeaf: true,
+    );
+
+final int Function(int, int, ffi.Pointer<ffi.Uint8>) _fcntlPath = _libc
+    .lookupFunction<
+      ffi.Int Function(
+        ffi.Int,
+        ffi.Int,
+        ffi.VarArgs<(ffi.Pointer<ffi.Uint8>,)>,
+      ),
+      int Function(int, int, ffi.Pointer<ffi.Uint8>)
+    >('fcntl', isLeaf: true);
+
+final int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint8>, int) _readlink =
+    _libc.lookupFunction<
+      ffi.Long Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint8>, ffi.Size),
+      int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint8>, int)
+    >('readlink', isLeaf: true);
+
+/// The descriptor's file type and permission bits.
+int _modeOf(int descriptor) {
+  final buffer = calloc<ffi.Uint8>(256);
+  final empty = ''.toNativeUtf8();
+  try {
+    if (_isLinux) {
+      // AT_EMPTY_PATH: the descriptor itself; STATX_TYPE | STATX_MODE.
+      final result = _statx(descriptor, empty, 0x1000, 0x3, buffer);
+      final errno = _errnoAfter(result);
+      if (result != 0) _throw(errno, 'statx', '');
+      return (buffer + 28).cast<ffi.Uint16>().value;
+    }
+    final result = _fstat(descriptor, buffer);
+    final errno = _errnoAfter(result);
+    if (result != 0) _throw(errno, 'fstat', '');
+    return (buffer + 4).cast<ffi.Uint16>().value;
+  } finally {
+    malloc.free(empty);
+    calloc.free(buffer);
+  }
+}
+
+/// The path the kernel has for an open descriptor, links resolved.
+String _realPath(int descriptor) {
+  const size = 4096;
+  final buffer = calloc<ffi.Uint8>(size + 1);
+  try {
+    if (_isLinux) {
+      return _withNative('/proc/self/fd/$descriptor', (p) {
+        final n = _readlink(p, buffer, size);
+        final errno = _errnoAfter(n);
+        if (n < 0) _throw(errno, 'readlink', '/proc/self/fd/$descriptor');
+        return buffer.cast<Utf8>().toDartString(length: n);
+      });
+    }
+    // F_GETPATH, into a buffer of at least MAXPATHLEN (1024).
+    final result = _fcntlPath(descriptor, 50, buffer);
+    final errno = _errnoAfter(result);
+    if (result < 0) _throw(errno, 'fcntl', '');
+    return buffer.cast<Utf8>().toDartString();
+  } finally {
+    calloc.free(buffer);
+  }
+}
+
+void _setMode(int descriptor, int mode) {
+  final result = _fchmod(descriptor, mode);
+  final errno = _errnoAfter(result);
+  if (result != 0) _throw(errno, 'chmod', '');
+}
+
+void _close(int descriptor) => _closeNative(descriptor);
+
+T _withNative<T>(String text, T Function(ffi.Pointer<Utf8>) use) {
+  final native = text.toNativeUtf8();
+  try {
+    return use(native);
+  } finally {
+    malloc.free(native);
+  }
+}
+
+/// The exception dart:io would have thrown for [errno].
+Never _throw(int errno, String operation, String path) {
+  final error = OSError(_strerror(errno).toDartString(), errno);
+  if (errno == _noSuchFile) throw PathNotFoundException(path, error, operation);
+  throw FileSystemException(operation, path, error);
+}

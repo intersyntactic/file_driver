@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart';
 import 'package:is_file_driver/is_file_driver.dart';
+import 'package:is_file_driver/src/kernel_files.dart' show OpenFolder;
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
@@ -118,11 +119,100 @@ void main() {
 
     test('a link that stays inside is followed', () async {
       Directory('${root.path}/real').createSync();
-      Link('${root.path}/alias').createSync('${root.path}/real');
+      Link('${root.path}/alias').createSync('real');
       await files.write(FileText(RelativePath('alias/a.txt'), 'in'));
       expect(File('${root.path}/real/a.txt').readAsStringSync(), 'in');
       expect(await readText('alias/a.txt'), 'in');
     });
+
+    test('a link that climbs and lands back inside is followed', () async {
+      Directory('${root.path}/a/b').createSync(recursive: true);
+      Directory('${root.path}/c').createSync();
+      Link('${root.path}/a/b/sib').createSync('../../c');
+      await files.write(FileText(RelativePath('a/b/sib/x.txt'), 'in'));
+      expect(File('${root.path}/c/x.txt').readAsStringSync(), 'in');
+    });
+
+    // The kernel resolves beneath the root and refuses every absolute link,
+    // even one that names a place inside it: the text names where the root
+    // happens to be mounted, which the driver does not trust.
+    test('an absolute link is refused, even one that lands inside', () async {
+      File('${root.path}/real.txt').writeAsStringSync('kept');
+      Link('${root.path}/abs.txt').createSync('${root.path}/real.txt');
+      expect(
+        nothingRan(await files.read(RelativePath('abs.txt'))),
+        'abs.txt is outside the root',
+      );
+      nothingRan(await files.write(FileText(RelativePath('abs.txt'), 'x')));
+      expect(File('${root.path}/real.txt').readAsStringSync(), 'kept');
+    });
+
+    test('a link to nothing inside: the write is refused and the link kept, '
+        'with nothing made where it points', () async {
+      Link('${root.path}/dangle').createSync('nowhere.txt');
+      expect(
+        nothingRan(await files.write(FileText(RelativePath('dangle'), 'x'))),
+        'dangle is a link to nothing',
+      );
+      expect(Link('${root.path}/dangle').targetSync(), 'nowhere.txt');
+      expect(File('${root.path}/nowhere.txt').existsSync(), isFalse);
+      expect(
+        await files.read(RelativePath('dangle')),
+        isA<Ran<ReadResult>>().having(
+          (r) => r.output,
+          'output',
+          isA<ReadMissing>(),
+        ),
+      );
+    });
+
+    test('a link loop is refused, not thrown', () async {
+      Link('${root.path}/loop').createSync('loop');
+      nothingRan(await files.read(RelativePath('loop')));
+      nothingRan(await files.read(RelativePath('loop/x')));
+      nothingRan(await files.write(FileText(RelativePath('loop'), 'x')));
+      nothingRan(await files.write(FileText(RelativePath('loop/x'), 'x')));
+    });
+  });
+
+  group('what is not a regular file', () {
+    late String fifo;
+    setUp(() {
+      fifo = '${root.path}/pipe';
+      expect(Process.runSync('mkfifo', [fifo]).exitCode, 0);
+    });
+
+    // Opening a named pipe waits for its other end; these would hang.
+    test('a named pipe is refused at once, read or write', () async {
+      expect(
+        nothingRan(await files.read(RelativePath('pipe'))),
+        'pipe is not a regular file',
+      );
+      nothingRan(await files.write(FileText(RelativePath('pipe'), 'x')));
+      expect(
+        FileSystemEntity.typeSync(fifo, followLinks: false),
+        FileSystemEntityType.pipe,
+      );
+    }, timeout: const Timeout(Duration(seconds: 5)));
+
+    test(
+      'a named pipe with a reader is refused too, and gets nothing',
+      () async {
+        // Opened without waiting for a writer, as dart:io cannot.
+        final folder = OpenFolder.at(root.path);
+        final reader = folder.fileBeneath('pipe', forWriting: false);
+        addTearDown(() {
+          reader.close();
+          folder.close();
+        });
+        expect(
+          nothingRan(await files.write(FileText(RelativePath('pipe'), 'x'))),
+          'pipe is not a regular file',
+        );
+        expect(reader.readUpTo(10), isEmpty);
+      },
+      timeout: const Timeout(Duration(seconds: 5)),
+    );
   });
 
   group('read', () {
@@ -288,6 +378,18 @@ void main() {
       ]);
     });
 
+    test('gives what it makes group read and write, whatever the umask: '
+        'files 0660, folders 2770', () async {
+      await files.write(FileText(RelativePath('m/n/f.txt'), 'x'));
+      String mode(String rel) =>
+          (FileStat.statSync('${root.path}/$rel').mode & 0xFFF).toRadixString(
+            8,
+          );
+      expect(mode('m/n/f.txt'), '660');
+      expect(mode('m'), '2770');
+      expect(mode('m/n'), '2770');
+    });
+
     for (final mode in ['600', '755', '640']) {
       test('keeps the permissions of the file it replaces: $mode', () async {
         final f = File('${root.path}/p')..writeAsStringSync('x');
@@ -325,7 +427,7 @@ void main() {
 
     test('writes through a link inside the root, keeping the link', () async {
       File('${root.path}/real.txt').writeAsStringSync('old');
-      Link('${root.path}/alias.txt').createSync('${root.path}/real.txt');
+      Link('${root.path}/alias.txt').createSync('real.txt');
       await files.write(FileText(RelativePath('alias.txt'), 'new'));
       expect(FileSystemEntity.isLinkSync('${root.path}/alias.txt'), isTrue);
       expect(File('${root.path}/real.txt').readAsStringSync(), 'new');
@@ -403,6 +505,19 @@ void main() {
           fail('$other');
       }
       expect(File('${root.path}/new/other.txt').readAsStringSync(), 'theirs');
+    });
+  });
+
+  group('whyNothingCanBeOpened', () {
+    test('is null where the kernel opens beneath the root', () {
+      expect(files.whyNothingCanBeOpened(), isNull);
+    });
+
+    test('names a root that is not there', () {
+      expect(
+        FilesUnderRoot(Directory('${base.path}/gone')).whyNothingCanBeOpened(),
+        '${base.path}/gone: No such file or directory',
+      );
     });
   });
 
