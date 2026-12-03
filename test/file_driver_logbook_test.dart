@@ -12,10 +12,18 @@ import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart';
 import 'package:is_shapes/is_shapes.dart';
 import 'package:test/test.dart';
 
-/// A logbook in memory, keeping the two rules the driver relies on: an entry
-/// is its bytes, so the same bytes again are [AlreadyRecorded], and an entry
-/// naming a previous that is not its chain's tip is [NotTip].
+/// A logbook in memory, keeping the rules the driver relies on: an entry is
+/// its bytes, so the same bytes again are [AlreadyRecorded]; an entry naming
+/// a previous that is not its chain's tip is [NotTip]; and, as the logbook's
+/// read socket does from 0.7.0, a reader granted [reads] may subscribe only
+/// to kinds it is granted, starting only after an entry it may see.
 final class InMemoryLogbook {
+  InMemoryLogbook({required this.reads});
+
+  /// The kinds the reader is granted. Required, so no test can run without
+  /// the grant check by leaving it out.
+  final Set<Kind> reads;
+
   final entries = <Entry>[];
   final _chainOf = <ObjectId, ObjectId>{};
   final _tipOf = <ObjectId, ObjectId>{};
@@ -60,12 +68,19 @@ final class InMemoryLogbook {
   }
 
   Stream<Subscribed> subscribe({Set<Kind>? kinds, ObjectId? from}) {
+    if (kinds == null || !reads.containsAll(kinds)) {
+      return Stream.error(StateError('refused: kinds not granted'));
+    }
+    if (from != null &&
+        !entries.any((e) => e.id == from && reads.contains(e.kind))) {
+      return Stream.error(StateError('refused unknown ${from.hex}'));
+    }
     final out = StreamController<Subscribed>();
     final start = from == null
         ? 0
         : entries.indexWhere((e) => e.id == from) + 1;
     for (final e in entries.skip(start)) {
-      if (kinds == null || kinds.contains(e.kind)) out.add(e);
+      if (kinds.contains(e.kind)) out.add(e);
     }
     out.add(CaughtUp(entries.lastOrNull?.id));
     _live.add((out, kinds));
@@ -90,7 +105,7 @@ void main() {
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('fdl');
-    logbook = InMemoryLogbook();
+    logbook = InMemoryLogbook(reads: kindsTheFileDriverReads);
     var n = 0;
     nextProposal = () =>
         EntryId.parse(ObjectId.of(utf8.encode('proposal ${n++}')).hex)!;
@@ -153,6 +168,66 @@ void main() {
     'file': {'path': path, 'text': text},
   };
 
+  test('on a box with no pools, root\'s driver takes the grants naming root '
+      'and leaves a pooled suit\'s alone', () async {
+    expect(Suit.parse('root'), same(OneUser.root));
+    unawaited(
+      FileDriver(
+        suit: OneUser.root,
+        run: run,
+        files: FilesUnderRoot(root),
+        writeEntry: logbook.write,
+        subscribe: logbook.subscribe,
+      ).serve(),
+    );
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    expect(
+      logbook.bodyOf(logbook.of(fileDriverServingKind).single)['suit'],
+      'root',
+    );
+    await grant(suit, writeOf('pooled.txt', 'x'));
+    await grant(OneUser.root, writeOf('mine.txt', 'x'));
+    await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+    expect(logbook.of(fileRequestTakenKind), hasLength(1));
+    expect(File('${root.path}/mine.txt').existsSync(), isTrue);
+    expect(File('${root.path}/pooled.txt').existsSync(), isFalse);
+  });
+
+  test('its reads grant is enough to serve, and the subscribed kinds alone '
+      'are not: the subscription starts after its own serving', () async {
+    // Every other test here runs under kindsTheFileDriverReads and takes
+    // grants, so that grant is enough. Without serving in it, the logbook
+    // refuses the subscription and the driver stops.
+    final narrow = InMemoryLogbook(reads: kindsTheFileDriverSubscribesTo);
+    final served = FileDriver(
+      suit: suit,
+      run: run,
+      files: FilesUnderRoot(root),
+      writeEntry: narrow.write,
+      subscribe: narrow.subscribe,
+    ).serve();
+    await expectLater(served, throwsA(isA<StateError>()));
+
+    expect(kindsTheFileDriverReads.map((k) => k.name).toSet(), {
+      'file-request-granted',
+      'file-driver-serving',
+    });
+    expect(
+      kindsTheFileDriverReads.containsAll(kindsTheFileDriverSubscribesTo),
+      isTrue,
+    );
+    expect(
+      () => kindsTheFileDriverReads.add(fileRequestTakenKind),
+      throwsUnsupportedError,
+    );
+    expect(kindsTheFileDriverWrites.map((k) => k.name).toSet(), {
+      'file-driver-serving',
+      'file-driver-stopped',
+      'file-request-taken',
+      'outcome-of-proposed-action',
+    });
+  });
+
   test('writes serving naming its suit and run', () async {
     unawaited(driverFor().serve());
     await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
@@ -184,14 +259,17 @@ void main() {
     expect(File('${root.path}/a.txt').readAsStringSync(), 'hello');
   });
 
-  test('leaves another suit\'s grant alone', () async {
+  test('leaves another suit\'s grant alone, root\'s included', () async {
     unawaited(driverFor().serve());
     await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
     await grant(otherSuit, writeOf('theirs.txt', 'x'));
+    await grant(OneUser.root, writeOf('roots.txt', 'x'));
     await grant(suit, writeOf('mine.txt', 'x'));
     await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
     expect(logbook.of(fileRequestTakenKind), hasLength(1));
     expect(File('${root.path}/theirs.txt').existsSync(), isFalse);
+    expect(File('${root.path}/roots.txt').existsSync(), isFalse);
+    expect(File('${root.path}/mine.txt').existsSync(), isTrue);
   });
 
   test('never sees a grant from before its own serving', () async {
@@ -365,7 +443,7 @@ void main() {
   test('is not alive once a logbook write on a grant outlasts the limit, '
       'before or after carrying it out', () async {
     for (final hung in [fileRequestTakenKind, outcomeOfProposedActionKind]) {
-      final book = logbook = InMemoryLogbook();
+      final book = logbook = InMemoryLogbook(reads: kindsTheFileDriverReads);
       var elapsed = Duration.zero;
       final stuck = Completer<void>();
       final driver = driverFor(
