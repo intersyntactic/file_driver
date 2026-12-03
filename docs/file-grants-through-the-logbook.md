@@ -49,6 +49,12 @@ can't read a grant or write an answer, because the logbook refuses them.
 Nothing has to tell the driver apart from the loop's programs by unit: they
 are different users.
 
+On a box one person owns and trusts the agent with entirely, there are no
+pools: the suit is `root` (`OneUser.root` in is_pool_user_vocabulary), and
+the driver and the loop's programs both run as it. There the rule above
+does not hold, since root can write any entry it is granted, and nothing
+in this design claims otherwise for that box.
+
 ## The entries
 
 Every kind below gets a sender-table line. The airlock alone may write
@@ -191,8 +197,10 @@ The folder the driver and the loop's programs share moves from
 - **infra**: users `file-driver-suit-N` in `readers`, `senders` and
   `suit-N`; their sender-table lines, built from is_file_driver's
   `kindsTheFileDriverWrites`, and from logbook 0.7.0 a `reads:` line built
-  from `kindsTheFileDriverReads` (`file-request-granted`), without which
-  every read is refused; `/srv/<root>/suit-N` at `2770`;
+  from `kindsTheFileDriverReads` (`file-request-granted`, and
+  `file-driver-serving`, since the subscription starts after the driver's
+  own `serving` and the logbook refuses a start the reader may not see),
+  without which every read is refused; `/srv/<root>/suit-N` at `2770`;
   `UMask=0007`, `NoExecPaths=`, `WatchdogSec=`, `NotifyAccess=all`,
   `WatchdogSignal=SIGKILL` and `ExecStopPost=` on the units above; `file-driver@` stays `PartOf=`
   the program units with `Restart=no`, so a new wearer gets a new driver. The proof step "the file is suit-16's" becomes

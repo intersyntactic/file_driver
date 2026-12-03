@@ -6,9 +6,13 @@
   Deploy it before or with the is_logbook 0.7.0 service, whose read socket
   checks who reads: client 0.6.0 throws on a reader that isn't `*`. The
   driver's user then needs a `reads:` line in the sender table.
-- Exports `kindsTheFileDriverReads` (what `serve` subscribes to, and what
-  that `reads:` line lists) and `kindsTheFileDriverWrites` (what its
-  sender lines list), so infra builds both from the code.
+- Exports three unmodifiable sets, so infra builds the lines from the code:
+  `kindsTheFileDriverSubscribesTo` (`file-request-granted`, what `serve`
+  asks to be delivered); `kindsTheFileDriverReads`, what the `reads:` line
+  lists, which adds `file-driver-serving`, since the subscription starts
+  after the driver's own `serving` and the logbook refuses a start the
+  reader may not see; and `kindsTheFileDriverWrites`, what its sender
+  lines list.
 - Requires is_file_request_vocabulary `^0.4.0` and is_pool_user_vocabulary
   `^0.2.0`, where a `Suit` is a pooled `suit-<n>` or `OneUser.root`. On a
   box with no pools, `FILE_DRIVER_SUIT=root` runs root's driver, which

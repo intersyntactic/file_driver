@@ -13,19 +13,28 @@ final fileDriverServingKind = _kind(FileGrantEntryKind.serving);
 final fileDriverStoppedKind = _kind(FileGrantEntryKind.stopped);
 final outcomeOfProposedActionKind = Kind.parse('outcome-of-proposed-action')!;
 
-/// Every kind the driver reads from the logbook: what [FileDriver.serve]
-/// subscribes to, and what its user's `reads:` line in the logbook's sender
-/// table must list.
-final kindsTheFileDriverReads = {fileRequestGrantedKind};
+/// The kinds the driver asks the logbook to deliver: the grants it takes.
+final kindsTheFileDriverSubscribesTo = Set<Kind>.unmodifiable({
+  fileRequestGrantedKind,
+});
+
+/// Every kind the driver's user must be granted on its `reads:` line in the
+/// logbook's sender table: the grants it subscribes to, and its own
+/// `serving`, the entry its subscription starts after. The logbook refuses
+/// a subscription that starts after an entry the reader may not see.
+final kindsTheFileDriverReads = Set<Kind>.unmodifiable({
+  ...kindsTheFileDriverSubscribesTo,
+  fileDriverServingKind,
+});
 
 /// Every kind the driver writes, `serving` and `stopped` included: what its
 /// user's lines in the logbook's sender table must list.
-final kindsTheFileDriverWrites = {
+final kindsTheFileDriverWrites = Set<Kind>.unmodifiable({
   fileDriverServingKind,
   fileDriverStoppedKind,
   fileRequestTakenKind,
   outcomeOfProposedActionKind,
-};
+});
 
 /// [json] as an entry's body: its JSON text in UTF-8.
 List<int> entryBody(JsonObject json) => utf8.encode(jsonEncode(json));

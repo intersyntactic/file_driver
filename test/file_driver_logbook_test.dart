@@ -12,10 +12,17 @@ import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart';
 import 'package:is_shapes/is_shapes.dart';
 import 'package:test/test.dart';
 
-/// A logbook in memory, keeping the two rules the driver relies on: an entry
-/// is its bytes, so the same bytes again are [AlreadyRecorded], and an entry
-/// naming a previous that is not its chain's tip is [NotTip].
+/// A logbook in memory, keeping the rules the driver relies on: an entry is
+/// its bytes, so the same bytes again are [AlreadyRecorded]; an entry naming
+/// a previous that is not its chain's tip is [NotTip]; and, as the logbook's
+/// read socket does from 0.7.0, a reader granted [reads] may subscribe only
+/// to kinds it is granted, starting only after an entry it may see.
 final class InMemoryLogbook {
+  InMemoryLogbook({this.reads});
+
+  /// The kinds the reader is granted; null grants every kind.
+  final Set<Kind>? reads;
+
   final entries = <Entry>[];
   final _chainOf = <ObjectId, ObjectId>{};
   final _tipOf = <ObjectId, ObjectId>{};
@@ -60,6 +67,15 @@ final class InMemoryLogbook {
   }
 
   Stream<Subscribed> subscribe({Set<Kind>? kinds, ObjectId? from}) {
+    if (reads case final granted?) {
+      if (kinds == null || !granted.containsAll(kinds)) {
+        return Stream.error(StateError('refused: kinds not granted'));
+      }
+      if (from != null &&
+          !entries.any((e) => e.id == from && granted.contains(e.kind))) {
+        return Stream.error(StateError('refused unknown ${from.hex}'));
+      }
+    }
     final out = StreamController<Subscribed>();
     final start = from == null
         ? 0
@@ -90,7 +106,7 @@ void main() {
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('fdl');
-    logbook = InMemoryLogbook();
+    logbook = InMemoryLogbook(reads: kindsTheFileDriverReads);
     var n = 0;
     nextProposal = () =>
         EntryId.parse(ObjectId.of(utf8.encode('proposal ${n++}')).hex)!;
@@ -178,25 +194,33 @@ void main() {
     expect(File('${root.path}/pooled.txt').existsSync(), isFalse);
   });
 
-  test('subscribes to exactly the kinds it says it reads', () async {
-    Set<Kind>? asked;
-    unawaited(
-      FileDriver(
-        suit: suit,
-        run: run,
-        files: FilesUnderRoot(root),
-        writeEntry: logbook.write,
-        subscribe: ({kinds, from}) {
-          asked = kinds;
-          return logbook.subscribe(kinds: kinds, from: from);
-        },
-      ).serve(),
-    );
-    await until(() => asked != null);
-    expect(asked, kindsTheFileDriverReads);
-    expect(kindsTheFileDriverReads.map((k) => k.name), {
+  test('its reads grant is enough to serve, and the subscribed kinds alone '
+      'are not: the subscription starts after its own serving', () async {
+    // Every other test here runs under kindsTheFileDriverReads and takes
+    // grants, so that grant is enough. Without serving in it, the logbook
+    // refuses the subscription and the driver stops.
+    final narrow = InMemoryLogbook(reads: kindsTheFileDriverSubscribesTo);
+    final served = FileDriver(
+      suit: suit,
+      run: run,
+      files: FilesUnderRoot(root),
+      writeEntry: narrow.write,
+      subscribe: narrow.subscribe,
+    ).serve();
+    await expectLater(served, throwsA(isA<StateError>()));
+
+    expect(kindsTheFileDriverReads.map((k) => k.name).toSet(), {
       'file-request-granted',
+      'file-driver-serving',
     });
+    expect(
+      kindsTheFileDriverReads.containsAll(kindsTheFileDriverSubscribesTo),
+      isTrue,
+    );
+    expect(
+      () => kindsTheFileDriverReads.add(fileRequestTakenKind),
+      throwsUnsupportedError,
+    );
     expect(kindsTheFileDriverWrites.map((k) => k.name).toSet(), {
       'file-driver-serving',
       'file-driver-stopped',
@@ -417,7 +441,7 @@ void main() {
   test('is not alive once a logbook write on a grant outlasts the limit, '
       'before or after carrying it out', () async {
     for (final hung in [fileRequestTakenKind, outcomeOfProposedActionKind]) {
-      final book = logbook = InMemoryLogbook();
+      final book = logbook = InMemoryLogbook(reads: kindsTheFileDriverReads);
       var elapsed = Duration.zero;
       final stuck = Completer<void>();
       final driver = driverFor(
