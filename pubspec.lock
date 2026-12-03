@@ -165,10 +165,10 @@ packages:
     dependency: "direct main"
     description:
       name: is_file_request_vocabulary
-      sha256: "4f47ee382613a9f0758224ad7b1d6ab8df186cc8fa8d4a445edf77e71b5eab58"
+      sha256: a2daf15a38e49eea092ebe075dd0ab43638ad318d094d7d0908edb61ee85b726
       url: "https://pub.dev"
     source: hosted
-    version: "0.2.0"
+    version: "0.2.1"
   is_logbook_client:
     dependency: "direct main"
     description:

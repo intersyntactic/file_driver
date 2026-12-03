@@ -21,6 +21,16 @@
   for a stopped driver (https://github.com/intersyntactic/airlock/pull/76),
   and with infra's users, sender-table lines and units for this design. A
   0.7.x airlock still calls the socket this version no longer has.
+- A replaced file keeps only its read, write and execute bits, never
+  setuid, setgid or sticky: the new file is the driver's own user's now.
+
+## 0.7.1
+
+- Requires is_file_request_vocabulary `^0.2.1`, which refuses a write whose
+  text holds a lone surrogate, naming `file.text`. The driver wrote it as
+  U+FFFD, so the logbook and the disk disagreed. 0.7.0 refused such a
+  path already; this closes the text. Every request 0.7.1 still accepts
+  gets the same answer, byte for byte.
 
 ## 0.7.0
 
