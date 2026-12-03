@@ -1,0 +1,433 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:is_file_driver/is_file_driver.dart';
+import 'package:is_logbook_client/is_logbook_client.dart';
+import 'package:test/test.dart';
+
+/// A logbook in memory, keeping the two rules the driver relies on: an entry
+/// is its bytes, so the same bytes again are [AlreadyRecorded], and an entry
+/// naming a previous that is not its chain's tip is [NotTip].
+final class InMemoryLogbook {
+  final entries = <Entry>[];
+  final _chainOf = <ObjectId, ObjectId>{};
+  final _tipOf = <ObjectId, ObjectId>{};
+  final _live = <(StreamController<Subscribed>, Set<Kind>?)>[];
+
+  /// What the next write answers instead of recording, when set.
+  WriteResult? Function(Kind kind)? refuse;
+
+  Future<WriteResult> write(
+    Kind kind,
+    List<int> body, {
+    ObjectId? previous,
+  }) async {
+    if (refuse?.call(kind) case final refused?) return refused;
+    final recorded = [
+      ...utf8.encode('${kind.name}\n${previous?.hex ?? '-'}\n'),
+      ...body,
+    ];
+    final id = ObjectId.of(Uint8List.fromList(recorded));
+    if (_chainOf.containsKey(id)) return AlreadyRecorded(id);
+    final ObjectId chain;
+    if (previous == null) {
+      chain = id;
+    } else {
+      chain = _chainOf[previous]!;
+      if (_tipOf[chain] != previous) return NotTip(_tipOf[chain]!);
+    }
+    _chainOf[id] = chain;
+    _tipOf[chain] = id;
+    final entry = Entry(
+      id: id,
+      kind: kind,
+      previous: previous,
+      trajectory: null,
+      recorded: Uint8List.fromList(recorded),
+    );
+    entries.add(entry);
+    for (final (out, kinds) in _live) {
+      if (kinds == null || kinds.contains(kind)) out.add(entry);
+    }
+    return Written(id);
+  }
+
+  Stream<Subscribed> subscribe({Set<Kind>? kinds, ObjectId? from}) {
+    final out = StreamController<Subscribed>();
+    final start = from == null
+        ? 0
+        : entries.indexWhere((e) => e.id == from) + 1;
+    for (final e in entries.skip(start)) {
+      if (kinds == null || kinds.contains(e.kind)) out.add(e);
+    }
+    out.add(CaughtUp(entries.lastOrNull?.id));
+    _live.add((out, kinds));
+    return out.stream;
+  }
+
+  List<Entry> of(Kind kind) => entries.where((e) => e.kind == kind).toList();
+
+  Map<String, Object?> bodyOf(Entry e) =>
+      jsonDecode(utf8.decode(e.body))
+          as Map<String, Object?>; // cast-ok: test reads its own JSON
+}
+
+final suit = Suit.parse('suit-1')!;
+final otherSuit = Suit.parse('suit-2')!;
+final run = Run.parse('0123456789abcdef0123456789abcdef')!;
+
+void main() {
+  late Directory root;
+  late InMemoryLogbook logbook;
+  late ObjectId Function() nextProposal;
+
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('fdl');
+    logbook = InMemoryLogbook();
+    var n = 0;
+    nextProposal = () => ObjectId.of(utf8.encode('proposal ${n++}'));
+  });
+  tearDown(() => root.deleteSync(recursive: true));
+
+  FileDriver driverFor({
+    FilesUnderRoot? files,
+    Duration Function()? elapsed,
+    Run? runOf,
+    WritesEntry? writeEntry,
+  }) => FileDriver(
+    suit: suit,
+    run: runOf ?? run,
+    files: files ?? FilesUnderRoot(root),
+    writeEntry: writeEntry ?? logbook.write,
+    subscribe: logbook.subscribe,
+    elapsed: elapsed,
+  );
+
+  /// Writes a grant as the airlock does, extending a decision of its own.
+  Future<(ObjectId grant, ObjectId proposed)> grant(
+    Suit to,
+    Object? request,
+  ) async {
+    final proposed = nextProposal();
+    final decision = switch (await logbook.write(
+      Kind.parse('airlock-decision-on-action')!,
+      utf8.encode('decided ${proposed.hex}'),
+    )) {
+      Written(:final entry) => entry,
+      final other => throw StateError('$other'),
+    };
+    final written = await logbook.write(
+      fileRequestGrantedKind,
+      utf8.encode(
+        jsonEncode({
+          'proposed': proposed.hex,
+          'suit': to.name,
+          'request': request,
+        }),
+      ),
+      previous: decision,
+    );
+    return (
+      (written as Written).entry,
+      proposed,
+    ); // cast-ok: a fresh chain is always Written
+  }
+
+  Future<void> until(bool Function() done) async {
+    for (var i = 0; i < 500 && !done(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(done(), isTrue, reason: 'never settled');
+  }
+
+  Object? writeOf(String path, String text) => {
+    'kind': 'write',
+    'file': {'path': path, 'text': text},
+  };
+
+  test('writes serving naming its suit and run', () async {
+    unawaited(driverFor().serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    expect(logbook.bodyOf(logbook.of(fileDriverServingKind).single), {
+      'suit': 'suit-1',
+      'run': '0123456789abcdef0123456789abcdef',
+    });
+  });
+
+  test('takes its suit\'s grant, carries it out and records the outcome '
+      'extending its taken', () async {
+    unawaited(driverFor().serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    final (granted, proposed) = await grant(suit, writeOf('a.txt', 'hello'));
+    await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+
+    final taken = logbook.of(fileRequestTakenKind).single;
+    expect(taken.previous, granted);
+    expect(logbook.bodyOf(taken), {'proposed': proposed.hex});
+    final outcome = logbook.of(outcomeOfProposedActionKind).single;
+    expect(outcome.previous, taken.id);
+    expect(logbook.bodyOf(outcome), {
+      'proposed': proposed.hex,
+      'result': {
+        'kind': 'ran',
+        'output': {'replaced': false},
+      },
+    });
+    expect(File('${root.path}/a.txt').readAsStringSync(), 'hello');
+  });
+
+  test('leaves another suit\'s grant alone', () async {
+    unawaited(driverFor().serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    await grant(otherSuit, writeOf('theirs.txt', 'x'));
+    await grant(suit, writeOf('mine.txt', 'x'));
+    await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+    expect(logbook.of(fileRequestTakenKind), hasLength(1));
+    expect(File('${root.path}/theirs.txt').existsSync(), isFalse);
+  });
+
+  test('never sees a grant from before its own serving', () async {
+    await grant(suit, writeOf('before.txt', 'x'));
+    unawaited(driverFor().serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    await grant(suit, writeOf('after.txt', 'x'));
+    await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+    expect(logbook.of(fileRequestTakenKind), hasLength(1));
+    expect(File('${root.path}/before.txt').existsSync(), isFalse);
+    expect(File('${root.path}/after.txt').existsSync(), isTrue);
+  });
+
+  test('a grant the airlock answered first is left alone', () async {
+    // The airlock answers a grant it can't wait on by extending it; the
+    // driver's taken then names a previous that is no longer the tip.
+    final gate = Completer<void>();
+    final files = FilesUnderRoot(root);
+    final driver = FileDriver(
+      suit: suit,
+      run: run,
+      files: files,
+      writeEntry: logbook.write,
+      subscribe: ({kinds, from}) =>
+          logbook.subscribe(kinds: kinds, from: from).asyncMap((s) async {
+            if (s is Entry) await gate.future;
+            return s;
+          }),
+    );
+    unawaited(driver.serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    final (granted, proposed) = await grant(suit, writeOf('late.txt', 'x'));
+    await logbook.write(
+      outcomeOfProposedActionKind,
+      outcomeBody(proposed, {'kind': 'nothingRan', 'why': 'no driver'}),
+      previous: granted,
+    );
+    gate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(logbook.of(fileRequestTakenKind), isEmpty);
+    expect(logbook.of(outcomeOfProposedActionKind), hasLength(1));
+    expect(File('${root.path}/late.txt').existsSync(), isFalse);
+  });
+
+  test('a grant whose request doesn\'t decode is taken and answered '
+      'NothingRan, naming the field', () async {
+    unawaited(driverFor().serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    await grant(suit, {'kind': 'read', 'path': './a'});
+    await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+    final result = logbook.bodyOf(
+      logbook.of(outcomeOfProposedActionKind).single,
+    )['result'];
+    expect(result, {
+      'kind': 'nothingRan',
+      'why': 'not a file request: `path` is not a normalised relative path',
+    });
+  });
+
+  test('a grant for its suit with a key it doesn\'t know is still answered, '
+      'NothingRan naming the key', () async {
+    unawaited(driverFor().serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    final proposed = nextProposal();
+    final written = await logbook.write(
+      fileRequestGrantedKind,
+      utf8.encode(
+        jsonEncode({
+          'proposed': proposed.hex,
+          'suit': 'suit-1',
+          'request': writeOf('extra.txt', 'x'),
+          'added-later': true,
+        }),
+      ),
+    );
+    await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+    // cast-ok: a fresh chain is always Written
+    final granted = (written as Written).entry;
+    expect(logbook.of(fileRequestTakenKind).single.previous, granted);
+    expect(logbook.bodyOf(logbook.of(outcomeOfProposedActionKind).single), {
+      'proposed': proposed.hex,
+      'result': {
+        'kind': 'nothingRan',
+        'why': 'not a grant: `added-later` is not a field this decoder reads',
+      },
+    });
+    expect(File('${root.path}/extra.txt').existsSync(), isFalse);
+  });
+
+  test(
+    'an entry that isn\'t a grant is passed over, and serving goes on',
+    () async {
+      unawaited(driverFor().serve());
+      await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+      await logbook.write(
+        fileRequestGrantedKind,
+        utf8.encode(jsonEncode({'proposed': 'not an id', 'suit': 'suit-1'})),
+      );
+      await grant(suit, writeOf('next.txt', 'x'));
+      await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+      expect(File('${root.path}/next.txt').existsSync(), isTrue);
+    },
+  );
+
+  test(
+    'stops when the logbook refuses its taken, carrying nothing out',
+    () async {
+      final driver = driverFor();
+      final served = driver.serve();
+      await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+      logbook.refuse = (kind) => kind == fileRequestTakenKind
+          ? const WriteRefused('not in the sender table')
+          : null;
+      await grant(suit, writeOf('refused.txt', 'x'));
+      await expectLater(served, throwsA(isA<DriverStopped>()));
+      expect(File('${root.path}/refused.txt').existsSync(), isFalse);
+    },
+  );
+
+  test(
+    'is alive while waiting, and not once a grant outlasts the limit',
+    () async {
+      var elapsed = Duration.zero;
+      final writing = Completer<void>();
+      final files = FilesUnderRoot(
+        root,
+        writeFileBytes: (file, bytes) async {
+          await writing.future;
+          await file.writeAsBytes(bytes);
+        },
+      );
+      final driver = driverFor(files: files, elapsed: () => elapsed);
+      const limit = Duration(seconds: 30);
+      unawaited(driver.serve());
+      await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+      expect(driver.isAlive(limit), isTrue);
+
+      await grant(suit, writeOf('slow.txt', 'x'));
+      await until(() => logbook.of(fileRequestTakenKind).isNotEmpty);
+      elapsed += const Duration(seconds: 10);
+      expect(driver.isAlive(limit), isTrue);
+      elapsed += const Duration(seconds: 30);
+      expect(driver.isAlive(limit), isFalse);
+
+      writing.complete();
+      await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+      expect(driver.isAlive(limit), isTrue);
+    },
+  );
+
+  test('is not alive once a logbook write on a grant outlasts the limit, '
+      'before or after carrying it out', () async {
+    for (final hung in [fileRequestTakenKind, outcomeOfProposedActionKind]) {
+      final book = logbook = InMemoryLogbook();
+      var elapsed = Duration.zero;
+      final stuck = Completer<void>();
+      final driver = driverFor(
+        elapsed: () => elapsed,
+        writeEntry: (kind, body, {previous}) async {
+          if (kind == hung) await stuck.future;
+          return book.write(kind, body, previous: previous);
+        },
+      );
+      const limit = Duration(seconds: 30);
+      unawaited(driver.serve());
+      await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+      await grant(suit, writeOf('${hung.name}.txt', 'x'));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(driver.isAlive(limit), isTrue, reason: hung.name);
+      elapsed += const Duration(seconds: 31);
+      expect(driver.isAlive(limit), isFalse, reason: hung.name);
+      stuck.complete();
+    }
+  });
+
+  test('is not alive once starting outlasts the limit, and alive once the '
+      'subscription has caught up', () async {
+    var elapsed = Duration.zero;
+    final delivering = Completer<void>();
+    final driver = FileDriver(
+      suit: suit,
+      run: run,
+      files: FilesUnderRoot(root),
+      writeEntry: logbook.write,
+      subscribe: ({kinds, from}) =>
+          Stream.fromFuture(delivering.future)
+              .asyncExpand((_) => logbook.subscribe(kinds: kinds, from: from)),
+      elapsed: () => elapsed,
+    );
+    const limit = Duration(seconds: 30);
+    unawaited(driver.serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    expect(driver.isAlive(limit), isTrue);
+    elapsed += const Duration(seconds: 31);
+    expect(driver.isAlive(limit), isFalse);
+    delivering.complete();
+    await until(() => driver.isAlive(limit));
+  });
+
+  test('stops when its outcome is refused as not the tip: the airlock has '
+      'answered for this run as stopped', () async {
+    final held = Completer<void>();
+    final served = driverFor(
+      writeEntry: (kind, body, {previous}) async {
+        if (kind == outcomeOfProposedActionKind) await held.future;
+        return logbook.write(kind, body, previous: previous);
+      },
+    ).serve();
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    final (_, proposed) = await grant(suit, writeOf('raced.txt', 'x'));
+    await until(() => logbook.of(fileRequestTakenKind).isNotEmpty);
+    await logbook.write(
+      outcomeOfProposedActionKind,
+      outcomeBody(proposed, {'kind': 'stoppedPartway', 'why': 'x'}),
+      previous: logbook.of(fileRequestTakenKind).single.id,
+    );
+    held.complete();
+    await expectLater(served, throwsA(isA<DriverStopped>()));
+  });
+
+  test('two runs of one suit write two servings', () async {
+    final again = Run.parse('fedcba9876543210fedcba9876543210')!;
+    unawaited(driverFor().serve());
+    await until(() => logbook.of(fileDriverServingKind).length == 1);
+    unawaited(driverFor(runOf: again).serve());
+    await until(() => logbook.of(fileDriverServingKind).length == 2);
+    expect(
+      logbook.of(fileDriverServingKind).map((e) => logbook.bodyOf(e)['run']),
+      [run.id, again.id],
+    );
+  });
+
+  group('Suit and Run', () {
+    test('parse only their own forms', () {
+      expect(Suit.parse('suit-16')?.name, 'suit-16');
+      for (final bad in ['suit-0', 'suit-', 'suit-1a', 'Suit-1', 'suit-01']) {
+        expect(Suit.parse(bad), isNull, reason: bad);
+      }
+      expect(Run.parse('0123456789abcdef0123456789abcdef'), isNotNull);
+      for (final bad in ['0123', '0123456789ABCDEF0123456789abcdef', '']) {
+        expect(Run.parse(bad), isNull, reason: bad);
+      }
+    });
+  });
+}
