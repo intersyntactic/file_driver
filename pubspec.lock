@@ -154,7 +154,7 @@ packages:
     source: hosted
     version: "1.1.0"
   is_content_id:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: is_content_id
       sha256: "40381247bf99e093eab9951d070ab2b416e526a9639ec85f80179ee26ef35e12"
@@ -178,7 +178,7 @@ packages:
     source: hosted
     version: "0.4.0"
   is_logbook_format:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: is_logbook_format
       sha256: "5ec58c64f526653f1447d3cde7266d2d0b5d083fccaf0362f0de8effab611747"
