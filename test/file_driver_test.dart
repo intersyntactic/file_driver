@@ -83,12 +83,15 @@ void main() {
       });
     }
 
-    test('a .. that lands back inside the root is allowed', () async {
+    // The two below pin the caller's side: RelativePath normalises when it
+    // is built, so the driver only ever sees the normal form. The driver
+    // refuses a raw `..` or leading `/` (see 'the socket').
+    test('a caller\'s .. that lands back inside is sent normalised', () async {
       await files.write(FileText(RelativePath('gone/../kept.txt'), 'x'));
       expect(File('${root.path}/kept.txt').readAsStringSync(), 'x');
     });
 
-    test('an absolute path is taken under the root', () async {
+    test('a caller\'s absolute path is sent under the root', () async {
       await files.write(FileText(RelativePath('/etc/hosts'), 'x'));
       expect(File('${root.path}/etc/hosts').readAsStringSync(), 'x');
     });
@@ -447,18 +450,48 @@ void main() {
       );
     });
 
+    test('answers each kind in the bytes 0.6.2 wrote', () async {
+      expect(await raw(write), '{"kind":"ran","output":{"replaced":false}}\n');
+      expect(await raw(write), '{"kind":"ran","output":{"replaced":true}}\n');
+      expect(
+        await raw('{"kind":"read","path":"a"}'),
+        '{"kind":"ran","output":{"kind":"text","text":"x"}}\n',
+      );
+      expect(
+        await raw('{"kind":"readBytes","path":"a"}'),
+        '{"kind":"ran","output":{"kind":"bytes","base64":"eA=="}}\n',
+      );
+    });
+
     test('refuses what is not a file request, and does nothing', () async {
-      for (final request in const [
-        '{"kind":"delete","path":"a"}',
-        '{"kind":"write","path":"a"}',
-        '{"kind":"read","path":3}',
-        'not json',
+      // Each with the field its refusal names, where it names one.
+      for (final (request, field) in const [
+        ('{"kind":"delete","path":"a"}', '`kind`'),
+        ('{"kind":"write","path":"a"}', '`file`'),
+        ('{"kind":"read","path":3}', '`path`'),
+        ('{"kind":"read","path":"a","extra":1}', '`extra`'),
+        ('{"kind":"read","path":"./a"}', '`path`'),
+        (
+          '{"kind":"write","file":{"path":"gone/../a","text":"x"}}',
+          '`file.path`',
+        ),
+        ('{"kind":"write","file":{"path":"/a","text":"x"}}', '`file.path`'),
+        // A path the file system would store as something else: Dart cuts
+        // a name at NUL, and writes a lone surrogate as U+FFFD.
+        (r'{"kind":"read","path":"a\u0000b"}', '`path`'),
+        (
+          r'{"kind":"write","file":{"path":"a\uD800","text":"x"}}',
+          '`file.path`',
+        ),
+        ('not json', null),
       ]) {
         final outcome = decodeOutcome<Never>(
           jsonDecode(await raw(request)),
           (_, field) => throw FormatException(field),
         );
-        expect(nothingRan(outcome), startsWith('not a file request'));
+        final why = nothingRan(outcome);
+        expect(why, startsWith('not a file request'));
+        if (field != null) expect(why, contains(field), reason: request);
       }
       expect(root.listSync(), isEmpty);
     });

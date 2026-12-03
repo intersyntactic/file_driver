@@ -1,8 +1,8 @@
 name: is_file_driver
 description: >-
   intersyntactic's file driver: reads and writes the files the airlock has
-  decided, as the suit a trajectory's agent wears, under that suit's root.
-version: 0.6.2
+  decided, as the suit a trajectory's agent wears, in that suit's home.
+version: 0.7.0
 repository: https://github.com/intersyntactic/file_driver
 publish_to: none
 
@@ -11,10 +11,10 @@ environment:
 
 dependencies:
   ffi: ^2.2.0
-  is_file_request_vocabulary: ^0.1.0
+  is_file_request_vocabulary: ^0.2.0
   is_outcome_vocabulary: ^0.1.0
   is_path_confinement: ^0.1.0
-  is_relative_path_vocabulary: ^0.1.0
+  is_relative_path_vocabulary: ^0.2.1
   is_unix_socket_user_check: ^0.2.1
 
 dev_dependencies:
