@@ -189,7 +189,10 @@ The folder the driver and the loop's programs share moves from
   `FILE_DRIVER_CALLER` go; `FILE_DRIVER_SUIT` and the logbook's sockets
   come in.
 - **infra**: users `file-driver-suit-N` in `readers`, `senders` and
-  `suit-N`; their sender-table lines; `/srv/<root>/suit-N` at `2770`;
+  `suit-N`; their sender-table lines, built from is_file_driver's
+  `kindsTheFileDriverWrites`, and from logbook 0.7.0 a `reads:` line built
+  from `kindsTheFileDriverReads` (`file-request-granted`), without which
+  every read is refused; `/srv/<root>/suit-N` at `2770`;
   `UMask=0007`, `NoExecPaths=`, `WatchdogSec=`, `NotifyAccess=all`,
   `WatchdogSignal=SIGKILL` and `ExecStopPost=` on the units above; `file-driver@` stays `PartOf=`
   the program units with `Restart=no`, so a new wearer gets a new driver. The proof step "the file is suit-16's" becomes

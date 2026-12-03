@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.0
+
+- Requires is_logbook_client `^0.7.0` and is_logbook_format `^0.2.0`.
+  Deploy it before or with the is_logbook 0.7.0 service, whose read socket
+  checks who reads: client 0.6.0 throws on a reader that isn't `*`. The
+  driver's user then needs a `reads:` line in the sender table.
+- Exports `kindsTheFileDriverReads` (what `serve` subscribes to, and what
+  that `reads:` line lists) and `kindsTheFileDriverWrites` (what its
+  sender lines list), so infra builds both from the code.
+- Requires is_file_request_vocabulary `^0.4.0` and is_pool_user_vocabulary
+  `^0.2.0`, where a `Suit` is a pooled `suit-<n>` or `OneUser.root`. On a
+  box with no pools, `FILE_DRIVER_SUIT=root` runs root's driver, which
+  takes the grants naming `root`.
+
 ## 0.9.0
 
 - The file grant entries are is_file_request_vocabulary `^0.3.0`'s types,

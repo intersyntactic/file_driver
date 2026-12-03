@@ -13,6 +13,20 @@ final fileDriverServingKind = _kind(FileGrantEntryKind.serving);
 final fileDriverStoppedKind = _kind(FileGrantEntryKind.stopped);
 final outcomeOfProposedActionKind = Kind.parse('outcome-of-proposed-action')!;
 
+/// Every kind the driver reads from the logbook: what [FileDriver.serve]
+/// subscribes to, and what its user's `reads:` line in the logbook's sender
+/// table must list.
+final kindsTheFileDriverReads = {fileRequestGrantedKind};
+
+/// Every kind the driver writes, `serving` and `stopped` included: what its
+/// user's lines in the logbook's sender table must list.
+final kindsTheFileDriverWrites = {
+  fileDriverServingKind,
+  fileDriverStoppedKind,
+  fileRequestTakenKind,
+  outcomeOfProposedActionKind,
+};
+
 /// [json] as an entry's body: its JSON text in UTF-8.
 List<int> entryBody(JsonObject json) => utf8.encode(jsonEncode(json));
 

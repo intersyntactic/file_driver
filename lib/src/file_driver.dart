@@ -103,7 +103,7 @@ final class FileDriver {
         throw DriverStopped('serving not recorded: $other'),
     };
     await for (final entry in _subscribe(
-      kinds: {fileRequestGrantedKind},
+      kinds: kindsTheFileDriverReads,
       from: from,
     )) {
       // Anything delivered shows the subscription is live, so starting is

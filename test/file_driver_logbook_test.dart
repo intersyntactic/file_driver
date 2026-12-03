@@ -153,6 +153,58 @@ void main() {
     'file': {'path': path, 'text': text},
   };
 
+  test('on a box with no pools, root\'s driver takes the grants naming root '
+      'and leaves a pooled suit\'s alone', () async {
+    expect(Suit.parse('root'), same(OneUser.root));
+    unawaited(
+      FileDriver(
+        suit: OneUser.root,
+        run: run,
+        files: FilesUnderRoot(root),
+        writeEntry: logbook.write,
+        subscribe: logbook.subscribe,
+      ).serve(),
+    );
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    expect(
+      logbook.bodyOf(logbook.of(fileDriverServingKind).single)['suit'],
+      'root',
+    );
+    await grant(suit, writeOf('pooled.txt', 'x'));
+    await grant(OneUser.root, writeOf('mine.txt', 'x'));
+    await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+    expect(logbook.of(fileRequestTakenKind), hasLength(1));
+    expect(File('${root.path}/mine.txt').existsSync(), isTrue);
+    expect(File('${root.path}/pooled.txt').existsSync(), isFalse);
+  });
+
+  test('subscribes to exactly the kinds it says it reads', () async {
+    Set<Kind>? asked;
+    unawaited(
+      FileDriver(
+        suit: suit,
+        run: run,
+        files: FilesUnderRoot(root),
+        writeEntry: logbook.write,
+        subscribe: ({kinds, from}) {
+          asked = kinds;
+          return logbook.subscribe(kinds: kinds, from: from);
+        },
+      ).serve(),
+    );
+    await until(() => asked != null);
+    expect(asked, kindsTheFileDriverReads);
+    expect(kindsTheFileDriverReads.map((k) => k.name), {
+      'file-request-granted',
+    });
+    expect(kindsTheFileDriverWrites.map((k) => k.name).toSet(), {
+      'file-driver-serving',
+      'file-driver-stopped',
+      'file-request-taken',
+      'outcome-of-proposed-action',
+    });
+  });
+
   test('writes serving naming its suit and run', () async {
     unawaited(driverFor().serve());
     await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
