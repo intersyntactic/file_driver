@@ -281,40 +281,25 @@ void main() {
     expect(File('${root.path}/extra.txt').existsSync(), isFalse);
   });
 
-  test(
-    'a grant for its suit that only the strict read refuses (a repeated '
-    'key, an unsafe integer) is still taken and answered NothingRan',
-    () async {
-      unawaited(driverFor().serve());
-      await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
-      final request = '{"kind":"write","file":{"path":"odd.txt","text":"x"}}';
-      for (final extra in ['"suit":"suit-1"', '"n":9007199254740993']) {
-        final proposed = nextProposal();
-        await logbook.write(
-          fileRequestGrantedKind,
-          utf8.encode(
-            '{"proposed":"${proposed.hex}","suit":"suit-1",'
-            '"request":$request,$extra}',
-          ),
-        );
-        await until(
-          () => logbook
-              .of(outcomeOfProposedActionKind)
-              .any((e) => logbook.bodyOf(e)['proposed'] == proposed.hex),
-        );
-        final outcome = logbook
-            .of(outcomeOfProposedActionKind)
-            .map(logbook.bodyOf)
-            .singleWhere((b) => b['proposed'] == proposed.hex);
-        expect(
-          outcome['result'],
-          containsPair('kind', 'nothingRan'),
-          reason: extra,
-        );
-      }
-      expect(File('${root.path}/odd.txt').existsSync(), isFalse);
-    },
-  );
+  test('a body naming one key twice is never taken under either value, and '
+      'serving goes on', () async {
+    unawaited(driverFor().serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    final (first, second) = (nextProposal(), nextProposal());
+    await logbook.write(
+      fileRequestGrantedKind,
+      utf8.encode(
+        '{"proposed":"${first.hex}","suit":"suit-1",'
+        '"request":${jsonEncode(writeOf('twice.txt', 'x'))},'
+        '"proposed":"${second.hex}"}',
+      ),
+    );
+    await grant(suit, writeOf('next.txt', 'x'));
+    await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+    expect(logbook.of(fileRequestTakenKind), hasLength(1));
+    expect(File('${root.path}/twice.txt').existsSync(), isFalse);
+    expect(File('${root.path}/next.txt').existsSync(), isTrue);
+  });
 
   test(
     'an entry that isn\'t a grant is passed over, and serving goes on',

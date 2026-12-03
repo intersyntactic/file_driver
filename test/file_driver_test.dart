@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:checked_json/checked_json.dart';
 import 'package:is_file_driver/is_file_driver.dart';
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
@@ -411,7 +412,7 @@ void main() {
     Future<String> raw(String request) async => jsonEncode(
       await outcomeOfGrant(
         files,
-        utf8.encode(
+        JsonObject.decode(
           '{"proposed":"${'ab' * 32}","suit":"suit-1","request":$request}',
         ),
       ),

@@ -16,13 +16,13 @@ final outcomeOfProposedActionKind = Kind.parse('outcome-of-proposed-action')!;
 /// [json] as an entry's body: its JSON text in UTF-8.
 List<int> entryBody(JsonObject json) => utf8.encode(jsonEncode(json));
 
-/// An entry's [body] read as JSON of any shape, as loosely as JSON allows:
-/// a repeated key keeps its last value and any integer is read. Null when
-/// it isn't UTF-8 JSON. Only for reading whom a grant is for, so that a
-/// grant [outcomeOfGrant]'s strict read refuses is still answered.
-Object? looseJsonOfBody(List<int> body) {
+/// An entry's [body] read as a JSON object, refusing a repeated key or an
+/// unsafe integer; null when it isn't one. Only the airlock writes grants,
+/// through is_file_request_vocabulary's `toJson`, so a body this refuses
+/// comes from a broken writer, and no reading of it is safe to act on.
+JsonObject? jsonObjectOfBody(List<int> body) {
   try {
-    return jsonDecode(utf8.decode(body));
+    return JsonObject.decode(utf8.decode(body));
   } on FormatException {
     return null;
   }

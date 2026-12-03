@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:checked_json/checked_json.dart';
@@ -116,8 +115,9 @@ final class FileDriver {
   }
 
   Future<void> _consider(Entry entry) async {
-    final address = FileRequestGranted.addressIn(looseJsonOfBody(entry.body));
-    if (address == null) {
+    final json = jsonObjectOfBody(entry.body);
+    final address = json == null ? null : FileRequestGranted.addressIn(json);
+    if (json == null || address == null) {
       stderr.writeln(
         'is_file_driver: ${entry.id.hex} names no suit and proposal it can read',
       );
@@ -126,13 +126,13 @@ final class FileDriver {
     if (address.suit != suit) return;
     _grantStartedAt = _elapsed();
     try {
-      await _take(entry.id, address.proposed, entry.body);
+      await _take(entry.id, address.proposed, json);
     } finally {
       _grantStartedAt = null;
     }
   }
 
-  Future<void> _take(ObjectId grant, EntryId proposed, List<int> body) async {
+  Future<void> _take(ObjectId grant, EntryId proposed, JsonObject json) async {
     final taken = switch (await _writeEntry(
       fileRequestTakenKind,
       entryBody(FileRequestTaken(proposed).toJson()),
@@ -147,7 +147,7 @@ final class FileDriver {
       stderr.writeln('is_file_driver: ${proposed.hex} already answered');
       return;
     }
-    final result = await outcomeOfGrant(files, body);
+    final result = await outcomeOfGrant(files, json);
     switch (await _writeEntry(
       outcomeOfProposedActionKind,
       outcomeBody(proposed, result),
@@ -170,14 +170,14 @@ final class FileDriver {
   }
 }
 
-/// The encoded outcome of the grant whose entry body is [body]: its request
-/// carried out by [files], or [NothingRan] saying why when the body isn't
-/// a grant, read strictly (no repeated key, no unsafe integer, no key a
-/// grant doesn't have). This is what the outcome entry's `result` holds.
-Future<Object?> outcomeOfGrant(FilesUnderRoot files, List<int> body) async {
+/// The encoded outcome of [grant], a grant's body: its request carried out
+/// by [files], or [NothingRan] naming the field when it isn't a grant this
+/// driver knows (a key it doesn't read, a request it can't decode). This is
+/// what the outcome entry's `result` holds.
+Future<Object?> outcomeOfGrant(FilesUnderRoot files, JsonObject grant) async {
   final FileRequestGranted decoded;
   try {
-    decoded = FileRequestGranted.fromJson(JsonObject.decode(utf8.decode(body)));
+    decoded = FileRequestGranted.fromJson(grant);
   } on FormatException catch (e) {
     return encodeOutcome<Never>(
       NothingRan('not a grant: ${e.message}'),

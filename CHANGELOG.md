@@ -12,15 +12,15 @@
   by `outcomeOfGrant`, so a request that doesn't decode is answered
   `NothingRan` with `not a grant:` naming `request.<field>`, where 0.8
   said `not a file request:` naming `<field>`.
-- Whom a grant is for is read loosely, and the grant itself strictly. A
-  grant for this suit with a repeated key or an unsafe integer is now
-  taken and answered `NothingRan`; 0.8 dropped it unread, and the loop
-  waited until the run ended.
+- A grant body that names a key twice, or holds an unsafe integer, is
+  passed over, as in 0.8: only the airlock writes grants, through the
+  vocabulary's `toJson`, so such a body comes from a broken writer, and
+  neither value of a repeated `proposed` is safe to answer.
 - `stopped` records the stop whatever `SERVICE_RESULT` holds: a value
   that isn't lowercase words joined by hyphens is recorded as `unknown`,
   and the value given goes to stderr.
-- The package exports `entryBody` and `looseJsonOfBody`, the byte helpers
-  the bins share.
+- The package exports `entryBody` and `jsonObjectOfBody`, the byte
+  helpers the bins share.
 
 ## 0.8.1
 
