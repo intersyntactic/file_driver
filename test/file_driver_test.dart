@@ -463,6 +463,17 @@ void main() {
       );
     });
 
+    test('writes a surrogate pair sent as escapes, byte for byte', () async {
+      expect(
+        await raw(r'{"kind":"write","file":{"path":"e","text":"😀"}}'),
+        '{"kind":"ran","output":{"replaced":false}}\n',
+      );
+      expect(
+        File('${root.path}/e').readAsBytesSync(),
+        utf8.encode('\u{1F600}'),
+      );
+    });
+
     test('refuses what is not a file request, and does nothing', () async {
       // Each with the field its refusal names, where it names one.
       for (final (request, field) in const [
@@ -476,8 +487,9 @@ void main() {
           '`file.path`',
         ),
         ('{"kind":"write","file":{"path":"/a","text":"x"}}', '`file.path`'),
-        // A path or text the file system would store as something else: Dart
-        // cuts a name at NUL, and writes a lone surrogate as U+FFFD.
+        // What would not reach the disk as written: the file system cuts a
+        // name at NUL, and Dart's UTF-8 encoder turns a lone surrogate, in a
+        // name or in text, into U+FFFD. A NUL in text is stored as written.
         (r'{"kind":"read","path":"a\u0000b"}', '`path`'),
         (
           r'{"kind":"write","file":{"path":"a\uD800","text":"x"}}',
