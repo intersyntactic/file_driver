@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.9.0
+
+- The file grant entries are is_file_request_vocabulary `^0.3.0`'s types,
+  the ones the airlock reads and writes, in place of this package's own
+  copies. `Suit` comes from is_pool_user_vocabulary; `Run`, the four
+  bodies and their kinds from is_file_request_vocabulary. This package no
+  longer exports `Suit`, `Run`, `readGrant`, `readGrantAddress` or the
+  body functions. Every entry it writes is the same bytes as before.
+- `FilesUnderRoot.answer` takes a `FileRequest`. A grant is decoded whole
+  by `outcomeOfGrant`, so a request that doesn't decode is answered
+  `NothingRan` with `not a grant:` naming `request.<field>`, where 0.8
+  said `not a file request:` naming `<field>`.
+- A grant body that names a key twice, or holds an unsafe integer, is
+  passed over, as in 0.8: only the airlock writes grants, through the
+  vocabulary's `toJson`, so such a body comes from a broken writer, and
+  neither value of a repeated `proposed` is safe to answer.
+- `stopped` records the stop whatever `SERVICE_RESULT` holds: a value
+  that isn't lowercase words joined by hyphens is recorded as `unknown`,
+  and the value given goes to stderr.
+- The package exports `entryBody` and `jsonObjectOfBody`, the byte
+  helpers the bins share.
+
 ## 0.8.1
 
 - Requires is_logbook_client `^0.6.0`, which no longer re-exports other

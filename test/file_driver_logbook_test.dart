@@ -3,10 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:is_file_driver/is_file_driver.dart';
 import 'package:is_content_id/is_content_id.dart';
+import 'package:is_file_driver/is_file_driver.dart';
+import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_format/is_logbook_format.dart' show Kind;
+import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart';
+import 'package:is_shapes/is_shapes.dart';
 import 'package:test/test.dart';
 
 /// A logbook in memory, keeping the two rules the driver relies on: an entry
@@ -83,13 +86,14 @@ final run = Run.parse('0123456789abcdef0123456789abcdef')!;
 void main() {
   late Directory root;
   late InMemoryLogbook logbook;
-  late ObjectId Function() nextProposal;
+  late EntryId Function() nextProposal;
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('fdl');
     logbook = InMemoryLogbook();
     var n = 0;
-    nextProposal = () => ObjectId.of(utf8.encode('proposal ${n++}'));
+    nextProposal = () =>
+        EntryId.parse(ObjectId.of(utf8.encode('proposal ${n++}')).hex)!;
   });
   tearDown(() => root.deleteSync(recursive: true));
 
@@ -108,7 +112,7 @@ void main() {
   );
 
   /// Writes a grant as the airlock does, extending a decision of its own.
-  Future<(ObjectId grant, ObjectId proposed)> grant(
+  Future<(ObjectId grant, EntryId proposed)> grant(
     Suit to,
     Object? request,
   ) async {
@@ -243,7 +247,7 @@ void main() {
     )['result'];
     expect(result, {
       'kind': 'nothingRan',
-      'why': 'not a file request: `path` is not a normalised relative path',
+      'why': 'not a grant: `request.path` is not a normalised relative path',
     });
   });
 
@@ -275,6 +279,26 @@ void main() {
       },
     });
     expect(File('${root.path}/extra.txt').existsSync(), isFalse);
+  });
+
+  test('a body naming one key twice is never taken under either value, and '
+      'serving goes on', () async {
+    unawaited(driverFor().serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    final (first, second) = (nextProposal(), nextProposal());
+    await logbook.write(
+      fileRequestGrantedKind,
+      utf8.encode(
+        '{"proposed":"${first.hex}","suit":"suit-1",'
+        '"request":${jsonEncode(writeOf('twice.txt', 'x'))},'
+        '"proposed":"${second.hex}"}',
+      ),
+    );
+    await grant(suit, writeOf('next.txt', 'x'));
+    await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+    expect(logbook.of(fileRequestTakenKind), hasLength(1));
+    expect(File('${root.path}/twice.txt').existsSync(), isFalse);
+    expect(File('${root.path}/next.txt').existsSync(), isTrue);
   });
 
   test(
@@ -418,18 +442,5 @@ void main() {
       logbook.of(fileDriverServingKind).map((e) => logbook.bodyOf(e)['run']),
       [run.id, again.id],
     );
-  });
-
-  group('Suit and Run', () {
-    test('parse only their own forms', () {
-      expect(Suit.parse('suit-16')?.name, 'suit-16');
-      for (final bad in ['suit-0', 'suit-', 'suit-1a', 'Suit-1', 'suit-01']) {
-        expect(Suit.parse(bad), isNull, reason: bad);
-      }
-      expect(Run.parse('0123456789abcdef0123456789abcdef'), isNotNull);
-      for (final bad in ['0123', '0123456789ABCDEF0123456789abcdef', '']) {
-        expect(Run.parse(bad), isNull, reason: bad);
-      }
-    });
   });
 }

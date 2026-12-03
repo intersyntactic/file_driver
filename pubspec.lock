@@ -165,10 +165,10 @@ packages:
     dependency: "direct main"
     description:
       name: is_file_request_vocabulary
-      sha256: a2daf15a38e49eea092ebe075dd0ab43638ad318d094d7d0908edb61ee85b726
+      sha256: "4a47c24637b5eb710eee572b63d35fdcce347b6084dcf31a8d525cbe188f6bc1"
       url: "https://pub.dev"
     source: hosted
-    version: "0.2.1"
+    version: "0.3.0"
   is_logbook_client:
     dependency: "direct main"
     description:
@@ -201,6 +201,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.1.0"
+  is_pool_user_vocabulary:
+    dependency: "direct main"
+    description:
+      name: is_pool_user_vocabulary
+      sha256: "890f03fb12b3416ce9515ad7340e2ed5749a24ee8f7b8851b22153c65b3a736b"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.0"
   is_relative_path_vocabulary:
     dependency: "direct main"
     description:
@@ -210,7 +218,7 @@ packages:
     source: hosted
     version: "0.2.1"
   is_shapes:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: is_shapes
       sha256: c38cb295dca99350d6f0e1dd081e13bcbbfa7ed62b08d8960c7f4c8011c36162
