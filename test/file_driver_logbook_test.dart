@@ -80,7 +80,7 @@ final class InMemoryLogbook {
         ? 0
         : entries.indexWhere((e) => e.id == from) + 1;
     for (final e in entries.skip(start)) {
-      if (kinds == null || kinds.contains(e.kind)) out.add(e);
+      if (kinds.contains(e.kind)) out.add(e);
     }
     out.add(CaughtUp(entries.lastOrNull?.id));
     _live.add((out, kinds));
