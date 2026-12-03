@@ -18,10 +18,11 @@ import 'package:test/test.dart';
 /// read socket does from 0.7.0, a reader granted [reads] may subscribe only
 /// to kinds it is granted, starting only after an entry it may see.
 final class InMemoryLogbook {
-  InMemoryLogbook({this.reads});
+  InMemoryLogbook({required this.reads});
 
-  /// The kinds the reader is granted; null grants every kind.
-  final Set<Kind>? reads;
+  /// The kinds the reader is granted. Required, so no test can run without
+  /// the grant check by leaving it out.
+  final Set<Kind> reads;
 
   final entries = <Entry>[];
   final _chainOf = <ObjectId, ObjectId>{};
@@ -67,14 +68,12 @@ final class InMemoryLogbook {
   }
 
   Stream<Subscribed> subscribe({Set<Kind>? kinds, ObjectId? from}) {
-    if (reads case final granted?) {
-      if (kinds == null || !granted.containsAll(kinds)) {
-        return Stream.error(StateError('refused: kinds not granted'));
-      }
-      if (from != null &&
-          !entries.any((e) => e.id == from && granted.contains(e.kind))) {
-        return Stream.error(StateError('refused unknown ${from.hex}'));
-      }
+    if (kinds == null || !reads.containsAll(kinds)) {
+      return Stream.error(StateError('refused: kinds not granted'));
+    }
+    if (from != null &&
+        !entries.any((e) => e.id == from && reads.contains(e.kind))) {
+      return Stream.error(StateError('refused unknown ${from.hex}'));
     }
     final out = StreamController<Subscribed>();
     final start = from == null
@@ -260,14 +259,17 @@ void main() {
     expect(File('${root.path}/a.txt').readAsStringSync(), 'hello');
   });
 
-  test('leaves another suit\'s grant alone', () async {
+  test('leaves another suit\'s grant alone, root\'s included', () async {
     unawaited(driverFor().serve());
     await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
     await grant(otherSuit, writeOf('theirs.txt', 'x'));
+    await grant(OneUser.root, writeOf('roots.txt', 'x'));
     await grant(suit, writeOf('mine.txt', 'x'));
     await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
     expect(logbook.of(fileRequestTakenKind), hasLength(1));
     expect(File('${root.path}/theirs.txt').existsSync(), isFalse);
+    expect(File('${root.path}/roots.txt').existsSync(), isFalse);
+    expect(File('${root.path}/mine.txt').existsSync(), isTrue);
   });
 
   test('never sees a grant from before its own serving', () async {

@@ -195,7 +195,8 @@ The folder the driver and the loop's programs share moves from
   `FILE_DRIVER_CALLER` go; `FILE_DRIVER_SUIT` and the logbook's sockets
   come in.
 - **infra**: users `file-driver-suit-N` in `readers`, `senders` and
-  `suit-N`; their sender-table lines, built from is_file_driver's
+  `suit-N` (on a one-user box, `root` alone, with the same lines for
+  `root`); their sender-table lines, built from is_file_driver's
   `kindsTheFileDriverWrites`, and from logbook 0.7.0 a `reads:` line built
   from `kindsTheFileDriverReads` (`file-request-granted`, and
   `file-driver-serving`, since the subscription starts after the driver's
