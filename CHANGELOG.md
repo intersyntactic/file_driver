@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.8.0
+
+- The driver takes its suit's grants from the logbook instead of listening on
+  a socket for the airlock, as docs/file-grants-through-the-logbook.md
+  designs. It writes `file-driver-serving` with its run's
+  `$INVOCATION_ID`, then for each `file-request-granted` naming its suit
+  writes `file-request-taken`, carries the request out, and writes
+  `outcome-of-proposed-action` extending its `taken`. A new `stopped`
+  command, for `ExecStopPost=`, writes `file-driver-stopped`.
+- It runs as `file-driver-suit-N`, not `suit-N`. `FILE_DRIVER_SOCKET` and
+  `FILE_DRIVER_CALLER` are gone, and so is the caller check;
+  `FILE_DRIVER_SUIT`, `FILE_DRIVER_LOGBOOK_WRITE_SOCKET` and
+  `FILE_DRIVER_LOGBOOK_READ_SOCKET` are new. With `WatchdogSec=` it tells
+  systemd it is alive, and stops telling it once one grant has taken the
+  whole interval.
+- The reads and writes are unchanged, now in `FilesUnderRoot`, whose
+  `answer` gives the outcome entry's `result` in the bytes 0.7.0 answered.
+- Deploy only with an airlock that writes the suit on its grants and answers
+  for a stopped driver (https://github.com/intersyntactic/airlock/pull/76),
+  and with infra's users, sender-table lines and units for this design. A
+  0.7.x airlock still calls the socket this version no longer has.
+
 ## 0.7.0
 
 - Requires is_file_request_vocabulary `^0.2.0` and is_relative_path_vocabulary

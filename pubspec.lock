@@ -42,7 +42,7 @@ packages:
     source: hosted
     version: "2.1.2"
   checked_json:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: checked_json
       sha256: c3cdab79ce8224f64fb855ac37a6fb84885ba533dcef05ddd2c4e402b78b746f
@@ -153,6 +153,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.0"
+  is_content_id:
+    dependency: transitive
+    description:
+      name: is_content_id
+      sha256: "40381247bf99e093eab9951d070ab2b416e526a9639ec85f80179ee26ef35e12"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.2.0"
   is_file_request_vocabulary:
     dependency: "direct main"
     description:
@@ -161,6 +169,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.2.0"
+  is_logbook_client:
+    dependency: "direct main"
+    description:
+      name: is_logbook_client
+      sha256: d787e3c82729ead68d84381c29d2fc388d4905b848d234a4b520ebee1a0c8040
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.4.0"
+  is_logbook_format:
+    dependency: transitive
+    description:
+      name: is_logbook_format
+      sha256: "5ec58c64f526653f1447d3cde7266d2d0b5d083fccaf0362f0de8effab611747"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.0"
   is_outcome_vocabulary:
     dependency: "direct main"
     description:
@@ -185,14 +209,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.2.1"
-  is_unix_socket_user_check:
-    dependency: "direct main"
+  is_shapes:
+    dependency: transitive
     description:
-      name: is_unix_socket_user_check
-      sha256: "898ad4fccd0ef6ae3249adae704305612426b3a8cd660ad48c3a976640ac9bf8"
+      name: is_shapes
+      sha256: "8298504766690c9145284291da227d7571f5276c377566d7bc958d601992bd95"
       url: "https://pub.dev"
     source: hosted
-    version: "0.2.1"
+    version: "0.6.3"
   lints:
     dependency: "direct dev"
     description:

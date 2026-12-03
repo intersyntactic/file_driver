@@ -6,37 +6,22 @@ import 'package:is_file_driver/is_file_driver.dart';
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
-import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
 import 'package:test/test.dart';
 
-import 'caller_over_socket.dart';
-
 final uid = int.parse((Process.runSync('id', ['-u']).stdout as String).trim());
-final me = UserId.parse(uid)!;
 
 void main() {
   late Directory base;
   late Directory root;
   late Directory outside;
-  late File socket;
-  late CallerOverSocket files;
+  late FilesUnderRoot files;
 
   setUp(() async {
-    // A Unix socket's path is short on macOS, so not under the test's own
-    // temp directory.
-    base = await Directory('/tmp').createTemp('fd');
+    base = await Directory.systemTemp.createTemp('fd');
     root = Directory('${base.path}/suit')..createSync();
     outside = Directory('${base.path}/other')..createSync();
     File('${outside.path}/case.txt').writeAsStringSync('another mission');
-    socket = File('${base.path}/s');
-    final driver = await FileDriver.start(
-      root: root,
-      caller: me,
-      socket: socket,
-      maxBytes: 64,
-    );
-    addTearDown(driver.close);
-    files = CallerOverSocket(socket);
+    files = FilesUnderRoot(root, maxBytes: 64);
   });
   tearDown(() => base.deleteSync(recursive: true));
 
@@ -85,7 +70,7 @@ void main() {
 
     // The two below pin the caller's side: RelativePath normalises when it
     // is built, so the driver only ever sees the normal form. The driver
-    // refuses a raw `..` or leading `/` (see 'the socket').
+    // refuses a raw `..` or leading `/` in a grant (see 'answer').
     test('a caller\'s .. that lands back inside is sent normalised', () async {
       await files.write(FileText(RelativePath('gone/../kept.txt'), 'x'));
       expect(File('${root.path}/kept.txt').readAsStringSync(), 'x');
@@ -255,12 +240,6 @@ void main() {
       );
       expect(why, contains('larger than 64 bytes'));
     });
-
-    test('a request too large to be a write is refused unread', () async {
-      final out = await files.write(FileText(RelativePath('a'), 'x' * 5000));
-      expect(nothingRan(out), 'request too large');
-      expect(File('${root.path}/a').existsSync(), isFalse);
-    });
   });
 
   group('write', () {
@@ -359,22 +338,16 @@ void main() {
   );
 
   group('a write that fails after making its folders', () {
-    /// A caller of a driver whose writes fail at the disk, the way a full
-    /// one does, after [before] has run.
-    Future<CallerOverSocket> failingDisk({void Function()? before}) async {
-      final other = File('${base.path}/w');
-      final driver = await FileDriver.start(
-        root: root,
-        caller: me,
-        socket: other,
-        writeFileBytes: (file, bytes) async {
-          before?.call();
-          throw const FileSystemException('No space left on device');
-        },
-      );
-      addTearDown(driver.close);
-      return CallerOverSocket(other);
-    }
+    /// Files whose writes fail at the disk, the way a full one does, after
+    /// [before] has run.
+    Future<FilesUnderRoot> failingDisk({void Function()? before}) async =>
+        FilesUnderRoot(
+          root,
+          writeFileBytes: (file, bytes) async {
+            before?.call();
+            throw const FileSystemException('No space left on device');
+          },
+        );
 
     test('removes the folders it made, so nothing ran', () async {
       final failing = await failingDisk();
@@ -424,42 +397,31 @@ void main() {
     });
   });
 
-  group('the socket', () {
-    /// What the driver at [at] answers [request]; empty when it hangs up,
-    /// which it can do before the request is even sent.
-    Future<String> raw(String request, [File? at]) async {
-      final s = await Socket.connect(
-        InternetAddress((at ?? socket).path, type: InternetAddressType.unix),
-        0,
-      );
-      try {
-        s.add(utf8.encode(request));
-        await s.close();
-        return await utf8.decoder.bind(s).join();
-      } on SocketException {
-        return '';
-      }
-    }
+  group('answer', () {
+    /// The outcome [request], a grant's request as JSON text, gets, as the
+    /// outcome entry's `result` holds it.
+    Future<String> raw(String request) async =>
+        jsonEncode(await files.answer(jsonDecode(request)));
 
     const write = '{"kind":"write","file":{"path":"a","text":"x"}}';
 
-    test('answers one line, the outcome', () async {
+    test('is the outcome as JSON', () async {
       expect(
         await raw('{"kind":"read","path":"a"}'),
-        '{"kind":"ran","output":{"kind":"missing"}}\n',
+        '{"kind":"ran","output":{"kind":"missing"}}',
       );
     });
 
     test('answers each kind in the bytes 0.6.2 wrote', () async {
-      expect(await raw(write), '{"kind":"ran","output":{"replaced":false}}\n');
-      expect(await raw(write), '{"kind":"ran","output":{"replaced":true}}\n');
+      expect(await raw(write), '{"kind":"ran","output":{"replaced":false}}');
+      expect(await raw(write), '{"kind":"ran","output":{"replaced":true}}');
       expect(
         await raw('{"kind":"read","path":"a"}'),
-        '{"kind":"ran","output":{"kind":"text","text":"x"}}\n',
+        '{"kind":"ran","output":{"kind":"text","text":"x"}}',
       );
       expect(
         await raw('{"kind":"readBytes","path":"a"}'),
-        '{"kind":"ran","output":{"kind":"bytes","base64":"eA=="}}\n',
+        '{"kind":"ran","output":{"kind":"bytes","base64":"eA=="}}',
       );
     });
 
@@ -483,7 +445,7 @@ void main() {
           r'{"kind":"write","file":{"path":"a\uD800","text":"x"}}',
           '`file.path`',
         ),
-        ('not json', null),
+        ('"not an object"', null),
       ]) {
         final outcome = decodeOutcome<Never>(
           jsonDecode(await raw(request)),
@@ -494,35 +456,6 @@ void main() {
         if (field != null) expect(why, contains(field), reason: request);
       }
       expect(root.listSync(), isEmpty);
-    });
-
-    test('answers nobody but its caller, and writes nothing', () async {
-      final other = File('${base.path}/t');
-      final driver = await FileDriver.start(
-        root: root,
-        caller: UserId.parse(uid + 1)!,
-        socket: other,
-      );
-      addTearDown(driver.close);
-      expect(await raw(write, other), isEmpty);
-      expect(File('${root.path}/a').existsSync(), isFalse);
-    });
-
-    test('answers no peer whose user the kernel cannot name', () async {
-      final other = File('${base.path}/u');
-      final driver = await FileDriver.start(
-        root: root,
-        caller: me,
-        socket: other,
-        socketUserReader: SocketUserReader(kernel: Kernel.other),
-      );
-      addTearDown(driver.close);
-      expect(await raw(write, other), isEmpty);
-      expect(File('${root.path}/a').existsSync(), isFalse);
-    });
-
-    test('is readable and writable by owner and group only', () async {
-      expect(socket.statSync().modeString(), 'rw-rw----');
     });
   });
 }

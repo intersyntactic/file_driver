@@ -1,8 +1,7 @@
-// Reads every regular file under each root through a FileDriver on its
-// socket and checks the text it returns is the bytes on disk, or that a
-// refusal is a file that truly isn't UTF-8; then writes each text through a
-// driver on a scratch folder and checks the bytes match and nothing else is
-// left there.
+// Reads every regular file under each root with FilesUnderRoot and checks
+// the text it returns is the bytes on disk, or that a refusal is a file that
+// truly isn't UTF-8; then writes each text under a scratch folder and checks
+// the bytes match and nothing else is left there.
 //
 //   dart run tool/corpus_check.dart <scratch folder> <root>...
 import 'dart:convert';
@@ -12,28 +11,10 @@ import 'package:is_file_driver/is_file_driver.dart';
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
-import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
-
-import '../test/caller_over_socket.dart';
 
 Future<void> main(List<String> args) async {
-  final uid = int.parse('${(await Process.run('id', ['-u'])).stdout}'.trim());
-  final me = UserId.parse(uid)!;
-  // A Unix socket's path is short on macOS, so the sockets go under /tmp.
-  final sockets = await Directory('/tmp').createTemp('fdc');
-  var socketCount = 0;
-  Future<(FileDriver, CallerOverSocket)> driverOn(Directory root) async {
-    final socket = File('${sockets.path}/${socketCount++}');
-    final driver = await FileDriver.start(
-      root: root,
-      caller: me,
-      socket: socket,
-    );
-    return (driver, CallerOverSocket(socket));
-  }
-
   final scratch = Directory(args.first)..createSync(recursive: true);
-  final (writerDriver, writer) = await driverOn(scratch);
+  final writer = FilesUnderRoot(scratch);
   final counts = {
     for (final k in const [
       'read as text',
@@ -51,7 +32,7 @@ Future<void> main(List<String> args) async {
 
   for (final rootPath in args.skip(1)) {
     final root = Directory(rootPath);
-    final (readerDriver, reader) = await driverOn(root);
+    final reader = FilesUnderRoot(root);
     final files = root
         .listSync(recursive: true, followLinks: false)
         .whereType<File>();
@@ -59,7 +40,7 @@ Future<void> main(List<String> args) async {
       if (seen >= limit) break;
       final List<int> disk;
       try {
-        if (file.lengthSync() > FileDriver.defaultMaxBytes) continue;
+        if (file.lengthSync() > FilesUnderRoot.defaultMaxBytes) continue;
         disk = file.readAsBytesSync();
       } on FileSystemException {
         continue;
@@ -118,10 +99,7 @@ Future<void> main(List<String> args) async {
           failures.add('readBytes: stopped partway ($why): $rel');
       }
     }
-    await readerDriver.close();
   }
-  await writerDriver.close();
-  sockets.deleteSync(recursive: true);
   print('files: $seen');
   counts.forEach((k, v) => print('$k: $v'));
   print('failures: ${failures.length}');
