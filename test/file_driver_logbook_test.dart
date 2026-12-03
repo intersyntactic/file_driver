@@ -282,6 +282,41 @@ void main() {
   });
 
   test(
+    'a grant for its suit that only the strict read refuses (a repeated '
+    'key, an unsafe integer) is still taken and answered NothingRan',
+    () async {
+      unawaited(driverFor().serve());
+      await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+      final request = '{"kind":"write","file":{"path":"odd.txt","text":"x"}}';
+      for (final extra in ['"suit":"suit-1"', '"n":9007199254740993']) {
+        final proposed = nextProposal();
+        await logbook.write(
+          fileRequestGrantedKind,
+          utf8.encode(
+            '{"proposed":"${proposed.hex}","suit":"suit-1",'
+            '"request":$request,$extra}',
+          ),
+        );
+        await until(
+          () => logbook
+              .of(outcomeOfProposedActionKind)
+              .any((e) => logbook.bodyOf(e)['proposed'] == proposed.hex),
+        );
+        final outcome = logbook
+            .of(outcomeOfProposedActionKind)
+            .map(logbook.bodyOf)
+            .singleWhere((b) => b['proposed'] == proposed.hex);
+        expect(
+          outcome['result'],
+          containsPair('kind', 'nothingRan'),
+          reason: extra,
+        );
+      }
+      expect(File('${root.path}/odd.txt').existsSync(), isFalse);
+    },
+  );
+
+  test(
     'an entry that isn\'t a grant is passed over, and serving goes on',
     () async {
       unawaited(driverFor().serve());

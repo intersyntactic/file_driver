@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:checked_json/checked_json.dart';
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
@@ -94,7 +96,7 @@ final class FileDriver {
     _startingSince = _elapsed();
     final from = switch (await _writeEntry(
       fileDriverServingKind,
-      bodyOf(FileDriverServing(suit: suit, run: run).toJson()),
+      entryBody(FileDriverServing(suit: suit, run: run).toJson()),
     )) {
       Written(:final entry) || AlreadyRecorded(:final entry) => entry,
       final other &&
@@ -114,8 +116,7 @@ final class FileDriver {
   }
 
   Future<void> _consider(Entry entry) async {
-    final json = jsonIn(entry.body);
-    final address = FileRequestGranted.addressIn(json);
+    final address = FileRequestGranted.addressIn(looseJsonOfBody(entry.body));
     if (address == null) {
       stderr.writeln(
         'is_file_driver: ${entry.id.hex} names no suit and proposal it can read',
@@ -125,16 +126,16 @@ final class FileDriver {
     if (address.suit != suit) return;
     _grantStartedAt = _elapsed();
     try {
-      await _take(entry.id, address.proposed, json);
+      await _take(entry.id, address.proposed, entry.body);
     } finally {
       _grantStartedAt = null;
     }
   }
 
-  Future<void> _take(ObjectId grant, EntryId proposed, Object? json) async {
+  Future<void> _take(ObjectId grant, EntryId proposed, List<int> body) async {
     final taken = switch (await _writeEntry(
       fileRequestTakenKind,
-      bodyOf(FileRequestTaken(proposed).toJson()),
+      entryBody(FileRequestTaken(proposed).toJson()),
       previous: grant,
     )) {
       Written(:final entry) => entry,
@@ -146,7 +147,7 @@ final class FileDriver {
       stderr.writeln('is_file_driver: ${proposed.hex} already answered');
       return;
     }
-    final result = await outcomeOfGrant(files, json);
+    final result = await outcomeOfGrant(files, body);
     switch (await _writeEntry(
       outcomeOfProposedActionKind,
       outcomeBody(proposed, result),
@@ -169,13 +170,14 @@ final class FileDriver {
   }
 }
 
-/// The encoded outcome of [grant], a grant's body as JSON: its request
-/// carried out by [files], or [NothingRan] naming the field when the grant
-/// doesn't decode. This is what the outcome entry's `result` holds.
-Future<Object?> outcomeOfGrant(FilesUnderRoot files, Object? grant) async {
+/// The encoded outcome of the grant whose entry body is [body]: its request
+/// carried out by [files], or [NothingRan] saying why when the body isn't
+/// a grant, read strictly (no repeated key, no unsafe integer, no key a
+/// grant doesn't have). This is what the outcome entry's `result` holds.
+Future<Object?> outcomeOfGrant(FilesUnderRoot files, List<int> body) async {
   final FileRequestGranted decoded;
   try {
-    decoded = FileRequestGranted.fromJson(grant);
+    decoded = FileRequestGranted.fromJson(JsonObject.decode(utf8.decode(body)));
   } on FormatException catch (e) {
     return encodeOutcome<Never>(
       NothingRan('not a grant: ${e.message}'),

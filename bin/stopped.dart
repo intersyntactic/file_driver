@@ -28,13 +28,21 @@ Future<void> main() async {
   final run =
       Run.parse(setting('INVOCATION_ID')) ??
       _fail('INVOCATION_ID is not a run id (${env['INVOCATION_ID']})');
-  final result =
-      ServiceResult.parse(setting('SERVICE_RESULT')) ??
-      _fail('SERVICE_RESULT is not a result (${env['SERVICE_RESULT']})');
+  final given = setting('SERVICE_RESULT');
+  // The stop is recorded whatever systemd reports: a refused result would
+  // leave the run's grants waiting for the next run.
+  final parsed = ServiceResult.parse(given);
+  if (parsed == null) {
+    stderr.writeln(
+      'is_file_driver stopped: SERVICE_RESULT "$given" is not in '
+      'systemd\'s form; recording $_unknownResult',
+    );
+  }
+  final result = parsed ?? _unknownResult;
   final writer = LogbookWriter(setting('FILE_DRIVER_LOGBOOK_WRITE_SOCKET'));
   switch (await writer.write(
     fileDriverStoppedKind,
-    bodyOf(FileDriverStopped(suit: suit, run: run, result: result).toJson()),
+    entryBody(FileDriverStopped(suit: suit, run: run, result: result).toJson()),
   )) {
     case Written() || AlreadyRecorded():
       exit(0);
@@ -44,6 +52,8 @@ Future<void> main() async {
       exit(1);
   }
 }
+
+final _unknownResult = ServiceResult.parse('unknown')!;
 
 Never _fail(String why) {
   stderr.writeln('is_file_driver stopped: $why');

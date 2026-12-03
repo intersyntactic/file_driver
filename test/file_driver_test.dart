@@ -409,11 +409,12 @@ void main() {
     /// The outcome a grant of [request], JSON text, gets, as the outcome
     /// entry's `result` holds it.
     Future<String> raw(String request) async => jsonEncode(
-      await outcomeOfGrant(files, {
-        'proposed': 'ab' * 32,
-        'suit': 'suit-1',
-        'request': jsonDecode(request),
-      }),
+      await outcomeOfGrant(
+        files,
+        utf8.encode(
+          '{"proposed":"${'ab' * 32}","suit":"suit-1","request":$request}',
+        ),
+      ),
     );
 
     const write = '{"kind":"write","file":{"path":"a","text":"x"}}';

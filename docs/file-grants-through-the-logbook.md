@@ -2,25 +2,27 @@
 
 How the airlock gets a granted file action to the file driver without a
 socket into it, while the logbook stays true about what the driver did.
-Not built yet. It spans the airlock, the file driver and infra; each part
-is built in its own repo.
+It spans the airlock, the file driver and infra, each built in its own
+repo. The driver's part is is_file_driver from 0.8.0 and the airlock's is
+https://github.com/intersyntactic/airlock/pull/76; neither is deployed
+until infra's part (below) is.
 
-## What is true today
+## What was true before it
 
 - Only the `readers` group can reach the logbook's read socket, which sends
   every entry. Only users the sender table lists for a kind may write it.
   A logbook `Entry` does not record who wrote it.
 - `subscribe <kinds> from <id>|start` sends every entry of those kinds after
   that point, then `CaughtUp`, then each new one as it is written.
-- The file driver runs as `suit-N`, in `file-driver@suit-N`, listens on a
-  socket and answers only the airlock's user. The loop's programs also run
-  as `suit-N`, in `program-contained@suit-N` or `program-open@suit-N`.
-- On airlock main (https://github.com/intersyntactic/airlock/pull/54), an
-  allowed file action gets a `file-request-granted` entry extending the
-  decision, and no outcome. Nothing takes the grant, so the loop waits for
-  an outcome that never comes
-  (https://github.com/intersyntactic/airlock/issues/65). The box runs
-  is_airlock-v0.8.0, which predates it.
+- The file driver ran as `suit-N`, in `file-driver@suit-N`, listened on a
+  socket and answered only the airlock's user (is_file_driver 0.7). The
+  loop's programs run as `suit-N`, in `program-contained@suit-N` or
+  `program-open@suit-N`.
+- On airlock main before
+  https://github.com/intersyntactic/airlock/pull/76, an allowed file action
+  got a `file-request-granted` entry extending the decision, and no
+  outcome. Nothing took the grant, so the loop waited for an outcome that
+  never came (https://github.com/intersyntactic/airlock/issues/65).
 
 ## The rule this design keeps
 

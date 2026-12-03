@@ -13,14 +13,16 @@ final fileDriverServingKind = _kind(FileGrantEntryKind.serving);
 final fileDriverStoppedKind = _kind(FileGrantEntryKind.stopped);
 final outcomeOfProposedActionKind = Kind.parse('outcome-of-proposed-action')!;
 
-/// [json] as an entry's body.
-List<int> bodyOf(JsonObject json) => utf8.encode(jsonEncode(json));
+/// [json] as an entry's body: its JSON text in UTF-8.
+List<int> entryBody(JsonObject json) => utf8.encode(jsonEncode(json));
 
-/// [body] read as JSON, refusing duplicate keys and unsafe integers; null
-/// when it isn't UTF-8 or a JSON object.
-JsonObject? jsonIn(List<int> body) {
+/// An entry's [body] read as JSON of any shape, as loosely as JSON allows:
+/// a repeated key keeps its last value and any integer is read. Null when
+/// it isn't UTF-8 JSON. Only for reading whom a grant is for, so that a
+/// grant [outcomeOfGrant]'s strict read refuses is still answered.
+Object? looseJsonOfBody(List<int> body) {
   try {
-    return JsonObject.decode(utf8.decode(body));
+    return jsonDecode(utf8.decode(body));
   } on FormatException {
     return null;
   }
