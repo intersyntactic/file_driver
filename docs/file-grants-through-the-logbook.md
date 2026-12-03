@@ -203,3 +203,10 @@ infra tested these on enspyr-syd:
 - `WatchdogSec=` with `systemd-notify` and `NotifyAccess=all` works. Dart
   can't bind a Unix datagram socket on Linux or macOS.
 - A chmod syscall filter breaks git.
+- `ExecStopPost=` sees the same `$INVOCATION_ID` as `ExecStart=` of its
+  run, after a normal stop, a `kill -9` and a watchdog kill, and every
+  start, automatic restart or `systemctl restart` gets a new one (systemd
+  255). The unit file writes it `$$INVOCATION_ID`, so the shell expands
+  it rather than systemd. A normal stop reports `code=killed status=TERM`
+  with `result=success`, so "stopped on purpose" is told from "died" by
+  `$SERVICE_RESULT`, not by the exit code.
