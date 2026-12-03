@@ -16,15 +16,17 @@ final class CallerOverSocket implements ReadsAndWritesFiles {
 
   @override
   Future<Outcome<ReadResult>> read(RelativePath path) =>
-      _ask(ReadFileRequest(path), decodeReadResult);
+      _ask(ReadFileRequest(path), (json, _) => ReadResult.fromJson(json));
 
   @override
-  Future<Outcome<BytesReadResult>> readBytes(RelativePath path) =>
-      _ask(ReadFileBytesRequest(path), decodeBytesReadResult);
+  Future<Outcome<BytesReadResult>> readBytes(RelativePath path) => _ask(
+    ReadFileBytesRequest(path),
+    (json, _) => BytesReadResult.fromJson(json),
+  );
 
   @override
   Future<Outcome<Wrote>> write(FileText file) =>
-      _ask(WriteFileRequest(file), decodeWrote);
+      _ask(WriteFileRequest(file), (json, _) => Wrote.fromJson(json));
 
   Future<Outcome<O>> _ask<O>(
     FileRequest request,
@@ -34,7 +36,7 @@ final class CallerOverSocket implements ReadsAndWritesFiles {
       InternetAddress(socket.path, type: InternetAddressType.unix),
       0,
     );
-    s.add(utf8.encode(jsonEncode(encodeFileRequest(request))));
+    s.add(utf8.encode(jsonEncode(request.toJson())));
     await s.close();
     final answer = await utf8.decoder.bind(s).join();
     if (answer.isEmpty) {

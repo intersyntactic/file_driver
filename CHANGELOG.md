@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0
+
+- Requires is_file_request_vocabulary `^0.2.0` and is_relative_path_vocabulary
+  `^0.2.1`, which decode strictly. A request with an unknown key, an unknown
+  kind, a key from another kind, a path not in normal form (`./a.txt`,
+  `gone/../kept.txt`), or a path holding a NUL or a lone surrogate (which
+  the file system would store as a different name) is now `NothingRan`
+  naming the field, where 0.6.2 accepted it. An airlock on 0.1.0 builds
+  paths in normal form, so the two still interoperate; only a path with a
+  NUL or a lone surrogate, which 0.1.0 passes through, is now refused.
+  Answers are byte for byte the same as 0.6.2's.
+
 ## 0.6.2
 
 - Depends on the vocabularies is_effects was split into, in place of
