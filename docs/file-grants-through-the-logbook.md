@@ -51,10 +51,14 @@ are different users.
 
 Every kind below gets a sender-table line. The airlock alone may write
 `file-request-granted`; each `file-driver-suit-N` may write the other four.
+The first four bodies are types in is_file_request_vocabulary
+(`FileRequestGranted`, `FileDriverServing`, `FileRequestTaken`,
+`FileDriverStopped`, named by `FileGrantEntryKind`), which the airlock and
+the driver both read and write.
 
 1. **`file-request-granted`**, by the airlock, extending its decision.
-   Body: `{"proposed", "suit", "request"}`. `request` is
-   `encodeFileRequest` from is_file_request_vocabulary. `suit` is the suit
+   Body: `{"proposed", "suit", "request"}`. `request` is a
+   `FileRequest`'s JSON. `suit` is the suit
    of the proposal's trajectory, so a driver filters on one field and never
    follows a grant back to its trajectory. The grant has no trajectory
    stamp: the decision starts a fresh chain, which no trajectory owns.

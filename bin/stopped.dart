@@ -15,7 +15,9 @@ library;
 import 'dart:io';
 
 import 'package:is_file_driver/is_file_driver.dart';
+import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
+import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart';
 
 Future<void> main() async {
   final env = Platform.environment;
@@ -26,11 +28,13 @@ Future<void> main() async {
   final run =
       Run.parse(setting('INVOCATION_ID')) ??
       _fail('INVOCATION_ID is not a run id (${env['INVOCATION_ID']})');
-  final result = setting('SERVICE_RESULT');
+  final result =
+      ServiceResult.parse(setting('SERVICE_RESULT')) ??
+      _fail('SERVICE_RESULT is not a result (${env['SERVICE_RESULT']})');
   final writer = LogbookWriter(setting('FILE_DRIVER_LOGBOOK_WRITE_SOCKET'));
   switch (await writer.write(
     fileDriverStoppedKind,
-    stoppedBody(suit, run, result),
+    bodyOf(FileDriverStopped(suit: suit, run: run, result: result).toJson()),
   )) {
     case Written() || AlreadyRecorded():
       exit(0);

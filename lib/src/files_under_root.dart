@@ -38,20 +38,10 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
 
   static const defaultMaxBytes = 8 << 20;
 
-  /// The encoded outcome of [request], a [FileRequest] as JSON: what the
-  /// outcome entry's `result` holds. A request that doesn't decode is
-  /// [NothingRan], naming the field.
-  Future<Object?> answer(Object? request) async {
-    final FileRequest decoded;
-    try {
-      decoded = FileRequest.fromJson(request);
-    } on FormatException catch (e) {
-      return encodeOutcome<Never>(
-        NothingRan('not a file request: ${e.message}'),
-        (output) => output,
-      );
-    }
-    return switch (decoded) {
+  /// The encoded outcome of [request]: what the outcome entry's `result`
+  /// holds.
+  Future<Object?> answer(FileRequest request) async {
+    return switch (request) {
       ReadFileRequest(:final path) => encodeOutcome(
         await read(path),
         (result) => result.toJson(),

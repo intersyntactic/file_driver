@@ -406,10 +406,15 @@ void main() {
   });
 
   group('answer', () {
-    /// The outcome [request], a grant's request as JSON text, gets, as the
-    /// outcome entry's `result` holds it.
-    Future<String> raw(String request) async =>
-        jsonEncode(await files.answer(jsonDecode(request)));
+    /// The outcome a grant of [request], JSON text, gets, as the outcome
+    /// entry's `result` holds it.
+    Future<String> raw(String request) async => jsonEncode(
+      await outcomeOfGrant(files, {
+        'proposed': 'ab' * 32,
+        'suit': 'suit-1',
+        'request': jsonDecode(request),
+      }),
+    );
 
     const write = '{"kind":"write","file":{"path":"a","text":"x"}}';
 
@@ -482,8 +487,14 @@ void main() {
           (_, field) => throw FormatException(field),
         );
         final why = nothingRan(outcome);
-        expect(why, startsWith('not a file request'));
-        if (field != null) expect(why, contains(field), reason: request);
+        expect(why, startsWith('not a grant'));
+        if (field != null) {
+          expect(
+            why,
+            contains('`request.${field.substring(1)}'),
+            reason: request,
+          );
+        }
       }
       expect(root.listSync(), isEmpty);
     });
