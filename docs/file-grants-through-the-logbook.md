@@ -148,10 +148,12 @@ The folder the driver and the loop's programs share moves from
   `serving`.
 - **A grant can outlive its trajectory.** A trajectory may close while its
   suit's driver is still behind on grants, and the suit is then wiped and
-  worn by the next one. So infra must restart `file-driver@suit-N` when a
-  suit changes wearer. The new driver's `serving` then cuts off every older
-  grant, and the airlock answers those. Whether the suit handoff already
-  restarts it is unchecked.
+  worn by the next one. Every new wearer gets a fresh driver: loop_launcher
+  stops both program units and wipes the suit before handing it out, and
+  `file-driver@` is `PartOf=` those units with `Restart=no`. The new
+  driver's `serving` then cuts off every older grant, and the airlock
+  answers those. A driver left running after its trajectory ends can only
+  write into the old wearer's root, which the wipe then clears.
 - **`serving` and `stopped` name their suit in the body.** The logbook does
   not record who wrote an entry, so `file-driver-suit-16` could write
   `serving` for suit-17. Every driver user runs the same trusted code, and
@@ -174,8 +176,8 @@ The folder the driver and the loop's programs share moves from
 - **infra**: users `file-driver-suit-N` in `readers`, `senders` and
   `suit-N`; their sender-table lines; `/srv/<root>/suit-N` at `2770`;
   `UMask=0007`, `NoExecPaths=`, `WatchdogSec=`, `NotifyAccess=all`,
-  `WatchdogSignal=SIGKILL` and `ExecStopPost=` on the units above; a restart of `file-driver@suit-N`
-  when a suit changes wearer. The proof step "the file is suit-16's" becomes
+  `WatchdogSignal=SIGKILL` and `ExecStopPost=` on the units above; `file-driver@` stays `PartOf=`
+  the program units with `Restart=no`, so a new wearer gets a new driver. The proof step "the file is suit-16's" becomes
   owner `file-driver-suit-16`, group `suit-16`.
 - **logbook**: nothing.
 - **loop-launcher, agent_loop**: nothing. The outcome is the one they
