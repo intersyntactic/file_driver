@@ -72,8 +72,8 @@ final class FileDriver {
 
   /// Whether the driver is making progress: waiting for a grant, or on one
   /// that began less than [limit] ago, from writing its `taken` to writing
-  /// its outcome; and, from the start of [serve] until the subscription has
-  /// caught up, not starting for longer than [limit]. The watchdog pings
+  /// its outcome; and, from the start of [serve] until the subscription
+  /// delivers anything, not starting for longer than [limit]. The watchdog pings
   /// only while this holds, so a driver stuck anywhere, on the disk or on
   /// the logbook, lets systemd stop it.
   bool isAlive(Duration limit) => [
@@ -100,12 +100,10 @@ final class FileDriver {
       kinds: {fileRequestGrantedKind},
       from: from,
     )) {
-      switch (entry) {
-        case Entry():
-          await _consider(entry);
-        case CaughtUp():
-          _startingSince = null;
-      }
+      // Anything delivered shows the subscription is live, so starting is
+      // over; a backlog of grants is then timed grant by grant.
+      _startingSince = null;
+      if (entry is Entry) await _consider(entry);
     }
     throw const DriverStopped('the logbook ended the subscription');
   }

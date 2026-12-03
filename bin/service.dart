@@ -58,9 +58,20 @@ Future<void> main() async {
       _ => _fail('WATCHDOG_USEC: not at least a second ($raw)'),
     };
     final notify = _systemdNotify() ?? _fail('no systemd-notify');
+    // A ping that fails is said on stderr: otherwise the watchdog's stop of
+    // a healthy driver would look like a hang.
     Timer.periodic(interval ~/ 2, (_) async {
-      if (driver.isAlive(interval)) {
-        await Process.run(notify, ['WATCHDOG=1']);
+      if (!driver.isAlive(interval)) return;
+      try {
+        final r = await Process.run(notify, ['WATCHDOG=1']);
+        if (r.exitCode != 0) {
+          stderr.writeln(
+            'is_file_driver service: systemd-notify exit ${r.exitCode}: '
+            '${'${r.stderr}'.trim()}',
+          );
+        }
+      } on ProcessException catch (e) {
+        stderr.writeln('is_file_driver service: systemd-notify: $e');
       }
     });
   }

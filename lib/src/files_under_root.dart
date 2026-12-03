@@ -130,9 +130,11 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
   ///
   /// The text goes to a new file beside the old one, which is then renamed
   /// over it, so a reader sees the whole old file or the whole new one,
-  /// never a part. The new file takes the old one's permissions, a link
-  /// inside the root is written through rather than replaced, and a file
-  /// the suit cannot write is [NothingRan].
+  /// never a part. The new file takes the old one's read, write and execute
+  /// bits, never setuid, setgid or sticky: the new file is the driver's, and
+  /// a setuid bit would make it run as the driver. A link inside the root is
+  /// written through rather than replaced, and a file the driver cannot
+  /// write is [NothingRan].
   ///
   /// A write that fails removes the folders it made, so it can answer
   /// [NothingRan]; one it could not remove makes it [StoppedPartway].
@@ -158,7 +160,7 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
         // Opening to append changes nothing, and fails as the write would
         // have on a file the suit cannot write.
         await (await target.open(mode: FileMode.append)).close();
-        mode = (await target.stat()).mode & 0xFFF;
+        mode = (await target.stat()).mode & 0x1FF;
       }
       made = await _missingFolders(target.parent);
       await target.parent.create(recursive: true);

@@ -297,6 +297,14 @@ void main() {
       });
     }
 
+    test('drops setuid, setgid and sticky from the file it replaces', () async {
+      final f = File('${root.path}/s')..writeAsStringSync('x');
+      Process.runSync('chmod', ['7755', f.path]);
+      expect((f.statSync().mode & 0xE00).toRadixString(8), isNot('0'));
+      await files.write(FileText(RelativePath('s'), 'y'));
+      expect((f.statSync().mode & 0xFFF).toRadixString(8), '755');
+    });
+
     test(
       'refuses a file the suit cannot write, and leaves it as it was',
       () async {
