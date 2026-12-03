@@ -241,6 +241,36 @@ void main() {
     });
   });
 
+  test('a grant for its suit with a key it doesn\'t know is still answered, '
+      'NothingRan naming the key', () async {
+    unawaited(driverFor().serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    final proposed = nextProposal();
+    final written = await logbook.write(
+      fileRequestGrantedKind,
+      utf8.encode(
+        jsonEncode({
+          'proposed': proposed.hex,
+          'suit': 'suit-1',
+          'request': writeOf('extra.txt', 'x'),
+          'added-later': true,
+        }),
+      ),
+    );
+    await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+    // cast-ok: a fresh chain is always Written
+    final granted = (written as Written).entry;
+    expect(logbook.of(fileRequestTakenKind).single.previous, granted);
+    expect(logbook.bodyOf(logbook.of(outcomeOfProposedActionKind).single), {
+      'proposed': proposed.hex,
+      'result': {
+        'kind': 'nothingRan',
+        'why': 'not a grant: `added-later` is not a field this decoder reads',
+      },
+    });
+    expect(File('${root.path}/extra.txt').existsSync(), isFalse);
+  });
+
   test(
     'an entry that isn\'t a grant is passed over, and serving goes on',
     () async {

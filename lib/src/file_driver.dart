@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:is_logbook_client/is_logbook_client.dart';
+import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 
 import 'files_under_root.dart';
 import 'logbook_entries.dart';
@@ -92,17 +93,17 @@ final class FileDriver {
   }
 
   Future<void> _consider(Entry entry) async {
-    final Grant grant;
-    try {
-      grant = readGrant(entry.body);
-    } on FormatException catch (e) {
-      stderr.writeln('is_file_driver: ${entry.id.hex} is not a grant: $e');
+    final address = readGrantAddress(entry.body);
+    if (address == null) {
+      stderr.writeln(
+        'is_file_driver: ${entry.id.hex} names no suit and proposal it can read',
+      );
       return;
     }
-    if (grant.suit != suit) return;
+    if (address.suit != suit) return;
     final taken = switch (await _writeEntry(
       fileRequestTakenKind,
-      takenBody(grant.proposed),
+      takenBody(address.proposed),
       previous: entry.id,
     )) {
       Written(:final entry) => entry,
@@ -114,26 +115,39 @@ final class FileDriver {
     _carryingOutSince = _now();
     final Object? result;
     try {
-      result = await files.answer(grant.request);
+      result = await _carryOut(entry.body);
     } finally {
       _carryingOutSince = null;
     }
     switch (await _writeEntry(
       outcomeOfProposedActionKind,
-      outcomeBody(grant.proposed, result),
+      outcomeBody(address.proposed, result),
       previous: taken,
     )) {
       case Written() || AlreadyRecorded():
         return;
       case NotTip():
         stderr.writeln(
-          'is_file_driver: ${grant.proposed.hex} was answered first by the '
+          'is_file_driver: ${address.proposed.hex} was answered first by the '
           'airlock; this run carried it out anyway',
         );
       case final other && (WriteRefused() || WriteFailed() || Unanswered()):
         throw DriverStopped(
-          'the outcome of ${grant.proposed.hex} not recorded: $other',
+          'the outcome of ${address.proposed.hex} not recorded: $other',
         );
+    }
+  }
+
+  /// The encoded outcome of the grant in [body]: its request carried out,
+  /// or [NothingRan] naming the field when the grant doesn't decode.
+  Future<Object?> _carryOut(List<int> body) async {
+    try {
+      return await files.answer(readGrant(body).request);
+    } on FormatException catch (e) {
+      return encodeOutcome<Never>(
+        NothingRan('not a grant: ${e.message}'),
+        (output) => output,
+      );
     }
   }
 }

@@ -56,6 +56,25 @@ final fileDriverStoppedKind = Kind.parse('file-driver-stopped')!;
 final fileRequestTakenKind = Kind.parse('file-request-taken')!;
 final outcomeOfProposedActionKind = Kind.parse('outcome-of-proposed-action')!;
 
+/// Whom a grant is for and which proposal it answers: all a driver needs to
+/// take it and record an outcome, whatever else its body holds.
+typedef GrantAddress = ({ObjectId proposed, Suit suit});
+
+/// [body]'s `proposed` and `suit`, read without refusing other keys, so a
+/// grant for this suit is answered even when the rest of it doesn't decode;
+/// null when either can't be read.
+GrantAddress? readGrantAddress(List<int> body) {
+  try {
+    final json = JsonObject.decode(utf8.decode(body));
+    return (
+      proposed: json.parsed('proposed', ObjectId.parse, 'an entry id'),
+      suit: json.parsed('suit', Suit.parse, 'a suit'),
+    );
+  } on FormatException {
+    return null;
+  }
+}
+
 /// A `file-request-granted` body: the proposal it grants, the suit whose
 /// driver carries it out, and the request, still JSON so that one which
 /// doesn't decode can be answered rather than dropped.
