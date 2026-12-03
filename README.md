@@ -67,10 +67,15 @@ as `file-driver-suit-N`, with:
 - `FILE_DRIVER_LOGBOOK_WRITE_SOCKET` and `FILE_DRIVER_LOGBOOK_READ_SOCKET`:
   the logbook's sockets;
 - `FILE_DRIVER_MAX_BYTES`: optional, the cap above;
-- `WatchdogSec=`, `NotifyAccess=all` and `WatchdogSignal=SIGKILL`: it tells
-  systemd it is alive at half that interval, through `systemd-notify`, and
-  stops once one grant has taken the whole interval, so a hung driver is
-  stopped without a core dump of what it held;
+- `UMask=0007`: the driver and the loop's programs are different users in
+  the suit's group, so what one makes must stay readable and writable by
+  the group. Under the usual `0022`, a file the driver writes would be one
+  the loop's programs can't change;
+- `WatchdogSec=` (at least a second), `NotifyAccess=all` and
+  `WatchdogSignal=SIGKILL`: it tells systemd it is alive at half that
+  interval, through `systemd-notify`, and stops telling it once starting,
+  or one grant, has taken the whole interval, so a hung driver is stopped
+  without a core dump of what it held;
 - `ExecStopPost=` running `stopped` with the same `FILE_DRIVER_SUIT` and
   write socket.
 

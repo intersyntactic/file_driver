@@ -361,6 +361,30 @@ void main() {
     }
   });
 
+  test('is not alive once starting outlasts the limit, and alive once the '
+      'subscription has caught up', () async {
+    var elapsed = Duration.zero;
+    final delivering = Completer<void>();
+    final driver = FileDriver(
+      suit: suit,
+      run: run,
+      files: FilesUnderRoot(root),
+      writeEntry: logbook.write,
+      subscribe: ({kinds, from}) =>
+          Stream.fromFuture(delivering.future)
+              .asyncExpand((_) => logbook.subscribe(kinds: kinds, from: from)),
+      elapsed: () => elapsed,
+    );
+    const limit = Duration(seconds: 30);
+    unawaited(driver.serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+    expect(driver.isAlive(limit), isTrue);
+    elapsed += const Duration(seconds: 31);
+    expect(driver.isAlive(limit), isFalse);
+    delivering.complete();
+    await until(() => driver.isAlive(limit));
+  });
+
   test('stops when its outcome is refused as not the tip: the airlock has '
       'answered for this run as stopped', () async {
     final held = Completer<void>();
