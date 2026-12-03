@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1
+
+- Requires is_logbook_client `^0.6.0`, which no longer re-exports other
+  packages' types. `Kind` now comes from is_logbook_format and `ObjectId`
+  from is_content_id, each a direct dependency. No behaviour change.
+
 ## 0.8.0
 
 - The driver takes its suit's grants from the logbook instead of listening on
