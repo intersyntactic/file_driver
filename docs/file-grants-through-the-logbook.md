@@ -59,21 +59,28 @@ Every kind below gets a sender-table line. The airlock alone may write
    follows a grant back to its trajectory. The grant has no trajectory
    stamp: the decision starts a fresh chain, which no trajectory owns.
 2. **`file-driver-serving`**, by the driver as it starts, before it
-   subscribes. Body: `{"suit"}`.
+   subscribes. Body: `{"suit", "run"}`, where `run` is systemd's
+   `$INVOCATION_ID`: a random 128-bit id for this run of the unit.
 3. **`file-request-taken`**, by the driver, extending a grant, before it
    carries the grant out. Body: `{"proposed"}`, copied from the grant.
 4. **`outcome-of-proposed-action`**, by the driver, extending its `taken`.
    Its body is exactly `outcomeOfProposedActionToJson(proposed, result)`,
    as today, so loop-launcher routes it to the loop by `proposed` alone.
 5. **`file-driver-stopped`**, by `ExecStopPost=` in `file-driver@`, which
-   runs as the driver's user. Body: `{"suit", "result"}`, where `result` is
-   systemd's `$SERVICE_RESULT` (`success`, `exit-code`, `signal`,
-   `watchdog`, …).
+   runs as the driver's user. Body: `{"suit", "run", "result"}`: the same
+   `run` as the `serving` it ends, and systemd's `$SERVICE_RESULT`
+   (`success`, `exit-code`, `signal`, `watchdog`, …).
 
 The logbook's tip check makes each grant answered once. An entry names its
 `previous`, and the logbook refuses one whose `previous` is no longer the
 tip of its chain. A grant's chain grows grant, then `taken`, then outcome.
 Whoever extends the tip first wins, and the other's entry is refused.
+
+`serving` and `stopped` each start a chain of their own, and the logbook
+knows an entry only by its bytes: two chain starts of one kind with one
+body are one entry. `run` is what makes every run's `serving` and
+`stopped` new bytes. Without it a restarted driver's `serving` would be
+the old one, and a second crash with the same result would record nothing.
 
 The logbook writes nothing of its own. The driver writes its two edges
 (serving, stopped) and the grants it takes. systemd holds the pulse in
@@ -100,9 +107,10 @@ writing a core dump with the process's memory to `/var/crash`.
 ## The airlock
 
 It follows `file-driver-serving` and `file-driver-stopped` for each suit. A
-suit's driver is **serving** from its `serving` until its `stopped`. A new
-`serving` with no `stopped` before it, as after a power loss, ends the
-previous one.
+run is **serving** from its `serving` until the `stopped` with the same
+`run`. A `serving` with a new `run` ends any earlier run of that suit that
+has no `stopped`, as after a power loss. A `stopped` only ever ends its own
+run, so one that arrives late cannot end the run after it.
 
 - **No driver serving when it decides**: it writes the outcome `NothingRan`
   ("no file driver is serving suit-N") in place of a grant.
@@ -169,7 +177,8 @@ The folder the driver and the loop's programs share moves from
   writes `file-request-granted`.
 - **file_driver**: no socket and no caller check. It writes `serving`,
   subscribes, takes, carries out and answers; pings the watchdog; and has a
-  `stopped` command for `ExecStopPost=` that reads `$SERVICE_RESULT`. The
+  `stopped` command for `ExecStopPost=` that reads `$SERVICE_RESULT`; both
+  take `run` from `$INVOCATION_ID`. The
   request and outcome encodings don't change. `FILE_DRIVER_SOCKET` and
   `FILE_DRIVER_CALLER` go; `FILE_DRIVER_SUIT` and the logbook's sockets
   come in.
