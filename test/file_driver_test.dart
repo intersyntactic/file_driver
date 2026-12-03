@@ -465,7 +465,9 @@ void main() {
 
     test('writes a surrogate pair sent as escapes, byte for byte', () async {
       expect(
-        await raw(r'{"kind":"write","file":{"path":"e","text":"😀"}}'),
+        await raw(
+          r'{"kind":"write","file":{"path":"e","text":"\uD83D\uDE00"}}',
+        ),
         '{"kind":"ran","output":{"replaced":false}}\n',
       );
       expect(
@@ -497,6 +499,10 @@ void main() {
         ),
         (
           r'{"kind":"write","file":{"path":"a","text":"x\uDC00"}}',
+          '`file.text`',
+        ),
+        (
+          r'{"kind":"write","file":{"path":"a","text":"\uD800x"}}',
           '`file.text`',
         ),
         ('not json', null),
