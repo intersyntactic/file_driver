@@ -43,15 +43,22 @@ final class DriverStopped implements Exception {
 /// grant answered once: a `taken` refused as not the tip means the airlock
 /// answered first, and the grant is left alone.
 final class FileDriver {
-  /// [now] is the time, the system clock's by default.
+  /// [elapsed] is the time since some fixed moment, from a clock that only
+  /// moves forward: a [Stopwatch] started now, by default. The wall clock
+  /// can be stepped, which would stop a healthy grant or hide a hung one.
   FileDriver({
     required this.suit,
     required this.run,
     required this.files,
     required this._writeEntry,
     required this._subscribe,
-    DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+    Duration Function()? elapsed,
+  }) : _elapsed = elapsed ?? _stopwatchFromNow();
+
+  static Duration Function() _stopwatchFromNow() {
+    final stopwatch = Stopwatch()..start();
+    return () => stopwatch.elapsed;
+  }
 
   final Suit suit;
   final Run run;
@@ -59,16 +66,17 @@ final class FileDriver {
 
   final WritesEntry _writeEntry;
   final SubscribesToEntries _subscribe;
-  final DateTime Function() _now;
+  final Duration Function() _elapsed;
 
-  DateTime? _carryingOutSince;
+  Duration? _grantStartedAt;
 
-  /// Whether the driver is making progress: waiting for a grant, or carrying
-  /// one out that began less than [limit] ago. The watchdog pings only while
-  /// this holds, so a grant that hangs lets systemd stop the driver.
-  bool isAlive(Duration limit) => switch (_carryingOutSince) {
+  /// Whether the driver is making progress: waiting for a grant, or on one
+  /// that began less than [limit] ago, from writing its `taken` to writing
+  /// its outcome. The watchdog pings only while this holds, so a grant that
+  /// hangs anywhere, on the disk or on the logbook, lets systemd stop it.
+  bool isAlive(Duration limit) => switch (_grantStartedAt) {
     null => true,
-    final since => _now().difference(since) < limit,
+    final since => _elapsed() - since < limit,
   };
 
   /// Serves until the subscription fails or ends, which throws, as does a
@@ -101,39 +109,47 @@ final class FileDriver {
       return;
     }
     if (address.suit != suit) return;
+    _grantStartedAt = _elapsed();
+    try {
+      await _take(entry.id, address.proposed, entry.body);
+    } finally {
+      _grantStartedAt = null;
+    }
+  }
+
+  Future<void> _take(ObjectId grant, ObjectId proposed, List<int> body) async {
     final taken = switch (await _writeEntry(
       fileRequestTakenKind,
-      takenBody(address.proposed),
-      previous: entry.id,
+      takenBody(proposed),
+      previous: grant,
     )) {
       Written(:final entry) => entry,
       NotTip() || AlreadyRecorded() => null,
       final other && (WriteRefused() || WriteFailed() || Unanswered()) =>
-        throw DriverStopped('taking ${entry.id.hex} not recorded: $other'),
+        throw DriverStopped('taking ${grant.hex} not recorded: $other'),
     };
-    if (taken == null) return;
-    _carryingOutSince = _now();
-    final Object? result;
-    try {
-      result = await _carryOut(entry.body);
-    } finally {
-      _carryingOutSince = null;
+    if (taken == null) {
+      stderr.writeln('is_file_driver: ${proposed.hex} already answered');
+      return;
     }
+    final result = await _carryOut(body);
     switch (await _writeEntry(
       outcomeOfProposedActionKind,
-      outcomeBody(address.proposed, result),
+      outcomeBody(proposed, result),
       previous: taken,
     )) {
       case Written() || AlreadyRecorded():
         return;
-      case NotTip():
-        stderr.writeln(
-          'is_file_driver: ${address.proposed.hex} was answered first by the '
-          'airlock; this run carried it out anyway',
+      // The airlock answers a taken grant only when it holds this run
+      // ended, so another run of this suit is serving: stop.
+      case final other && NotTip():
+        throw DriverStopped(
+          '${proposed.hex} was answered for a stopped run after this run '
+          'carried it out: $other',
         );
       case final other && (WriteRefused() || WriteFailed() || Unanswered()):
         throw DriverStopped(
-          'the outcome of ${address.proposed.hex} not recorded: $other',
+          'the outcome of ${proposed.hex} not recorded: $other',
         );
     }
   }

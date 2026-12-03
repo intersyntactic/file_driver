@@ -53,8 +53,10 @@ Future<void> main() async {
   );
 
   if (env['WATCHDOG_USEC'] case final raw?) {
-    final usec = int.tryParse(raw) ?? _fail('WATCHDOG_USEC: $raw');
-    final interval = Duration(microseconds: usec);
+    final interval = switch (int.tryParse(raw)) {
+      final usec? when usec >= 1000000 => Duration(microseconds: usec),
+      _ => _fail('WATCHDOG_USEC: not at least a second ($raw)'),
+    };
     final notify = _systemdNotify() ?? _fail('no systemd-notify');
     Timer.periodic(interval ~/ 2, (_) async {
       if (driver.isAlive(interval)) {
