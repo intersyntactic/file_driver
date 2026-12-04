@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
 
 /// An open beneath a folder that resolved above it, by `..` or through a
 /// link: the kernel refused it.
@@ -19,8 +20,15 @@ final class LeavesTheFolder implements Exception {
 /// What an opened descriptor is.
 enum OpenedKind { folder, regularFile, other }
 
-/// One name in a folder: never empty, `.` or `..`, and with no `/` or NUL,
-/// so an operation given it touches that folder's entry and nothing else.
+/// The device and inode of a file: the same for every name and open of it.
+typedef FileIdentity = ({int device, int inode});
+
+/// Whether this system is one the driver knows the kernel calls of.
+bool get kernelCallsKnownHere => _flagsHere != null;
+
+/// One name in a folder: never empty, `.` or `..`, and with no `/`, NUL or
+/// lone surrogate, so an operation given it touches that folder's entry,
+/// spelled as written, and nothing else.
 final class NameInFolder {
   const NameInFolder._(this.value);
 
@@ -30,9 +38,25 @@ final class NameInFolder {
           raw == '.' || // wire-ok: path syntax, "this folder"
           raw == '..' || // wire-ok: path syntax, "go up a level"
           raw.contains('/') ||
-          raw.contains('\u0000')
+          raw.contains('\u0000') ||
+          _hasLoneSurrogate(raw)
       ? null
       : NameInFolder._(raw);
+
+  /// Whether UTF-8 encoding would replace part of [raw] with U+FFFD.
+  static bool _hasLoneSurrogate(String raw) {
+    for (var i = 0; i < raw.length; i++) {
+      final unit = raw.codeUnitAt(i);
+      if (unit >= 0xDC00 && unit <= 0xDFFF) return true;
+      if (unit >= 0xD800 && unit <= 0xDBFF) {
+        if (i + 1 == raw.length) return true;
+        final next = raw.codeUnitAt(i + 1);
+        if (next < 0xDC00 || next > 0xDFFF) return true;
+        i++;
+      }
+    }
+    return false;
+  }
 
   /// A name no other entry is likely to have, for something this process
   /// makes and later renames or removes.
@@ -54,25 +78,28 @@ final class NameInFolder {
 final class OpenFolder {
   OpenFolder._(this._descriptor);
 
-  /// The folder at [absolutePath], following links on the way to it.
-  factory OpenFolder.at(String absolutePath) => OpenFolder._(
-    _withNative(absolutePath, (p) {
-      final fd = _openat(
-        _atCurrentFolder,
-        p,
-        _flags.directory | _flags.closeOnExec,
-        0,
-      );
-      final errno = _errnoAfter(fd);
-      return fd >= 0 ? fd : _throw(errno, 'open', absolutePath);
-    }),
-  );
+  /// The folder [folder], following links on the way to it.
+  factory OpenFolder.at(Directory folder) {
+    final absolute = folder.absolute.path;
+    return OpenFolder._(
+      _withNative(absolute, (p) {
+        final fd = _openat(
+          _atCurrentFolder,
+          p,
+          _flags.directory | _flags.closeOnExec,
+          0,
+        );
+        final errno = _errnoAfter(fd);
+        return fd >= 0 ? fd : _throw(errno, 'open', absolute);
+      }),
+    );
+  }
 
   final int _descriptor;
 
   /// [path] beneath this folder, links followed, as a folder; the empty path
   /// is this folder again.
-  OpenFolder folderBeneath(String path) =>
+  OpenFolder folderBeneath(RelativePath path) =>
       OpenFolder._(_openBeneath(path, _flags.directory | _flags.nonBlocking));
 
   /// The folder [name] directly in this folder, never through a link.
@@ -83,12 +110,13 @@ final class OpenFolder {
   /// [path] beneath this folder, links followed. For writing, the open never
   /// creates a file and fails as a write would on one this process cannot
   /// write. A named pipe opens without waiting for its other end.
-  OpenFile fileBeneath(String path, {required bool forWriting}) => OpenFile._(
-    _openBeneath(
-      path,
-      (forWriting ? _writeOnly : _readOnly) | _flags.nonBlocking,
-    ),
-  );
+  OpenFile fileBeneath(RelativePath path, {required bool forWriting}) =>
+      OpenFile._(
+        _openBeneath(
+          path,
+          (forWriting ? _writeOnly : _readOnly) | _flags.nonBlocking,
+        ),
+      );
 
   /// [name], directly in this folder, never through a link: a link there is
   /// an error.
@@ -172,18 +200,20 @@ final class OpenFolder {
 
   /// Where [file] really is, beneath this folder, links resolved; null when
   /// it is not beneath it.
-  String? whereBeneath(OpenFile file) {
+  RelativePath? whereBeneath(OpenFile file) {
     final folder = '${_realPath(_descriptor)}/';
     final real = _realPath(file._descriptor);
-    return real.startsWith(folder) ? real.substring(folder.length) : null;
+    return real.startsWith(folder)
+        ? RelativePath.parse(real.substring(folder.length))
+        : null;
   }
 
   void setMode(int mode) => _setMode(_descriptor, mode);
 
   void close() => _close(_descriptor);
 
-  int _openBeneath(String path, int flags) =>
-      _withNative(path.isEmpty ? '.' : path, (p) {
+  int _openBeneath(RelativePath path, int flags) =>
+      _withNative(path.value.isEmpty ? '.' : path.value, (p) {
         // Linux refuses with EAGAIN when a rename elsewhere races a `..`
         // step; a fresh try sees the settled tree.
         for (var attempt = 0; ; attempt++) {
@@ -193,9 +223,11 @@ final class OpenFolder {
             flags | _flags.closeOnExec,
           );
           if (fd >= 0) return fd;
-          if (errno == _flags.leavesTheFolder) throw LeavesTheFolder(path);
+          if (errno == _flags.leavesTheFolder) {
+            throw LeavesTheFolder(path.value);
+          }
           if (errno == _flags.tryAgain && attempt < 8) continue;
-          _throw(errno, 'open', path);
+          _throw(errno, 'open', path.value);
         }
       });
 
@@ -213,9 +245,10 @@ final class OpenFile {
 
   final int _descriptor;
 
-  /// What this is, and its permission bits.
-  ({OpenedKind kind, int mode}) stat() {
-    final mode = _modeOf(_descriptor);
+  /// What this is, its permission bits, and which file it is: two opens
+  /// with the same [FileIdentity] are the same file.
+  ({OpenedKind kind, int mode, FileIdentity identity}) stat() {
+    final (:mode, :identity) = _statOf(_descriptor);
     return (
       kind: switch (mode & _typeMask) {
         _folderType => OpenedKind.folder,
@@ -223,6 +256,7 @@ final class OpenFile {
         _ => OpenedKind.other,
       },
       mode: mode & 0xFFF,
+      identity: identity,
     );
   }
 
@@ -300,8 +334,14 @@ typedef _Flags = ({
   int atCurrentFolder,
 });
 
-/// From each system's headers.
-final _Flags _flags = switch (ffi.Abi.current()) {
+_Flags get _flags =>
+    _flagsHere ??
+    (throw UnsupportedError(
+      'is_file_driver does not run on ${ffi.Abi.current()}',
+    ));
+
+/// From each system's headers; null on a system the driver does not know.
+final _Flags? _flagsHere = switch (ffi.Abi.current()) {
   ffi.Abi.linuxX64 => _linux(directory: 0x10000, noFollow: 0x20000),
   ffi.Abi.linuxArm64 => _linux(directory: 0x4000, noFollow: 0x8000),
   ffi.Abi.macosArm64 || ffi.Abi.macosX64 => (
@@ -316,7 +356,7 @@ final _Flags _flags = switch (ffi.Abi.current()) {
     tryAgain: 35,
     atCurrentFolder: -2,
   ),
-  final abi => throw UnsupportedError('is_file_driver does not run on $abi'),
+  _ => null,
 };
 
 _Flags _linux({required int directory, required int noFollow}) => (
@@ -535,22 +575,44 @@ final int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint8>, int) _readlink =
       int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint8>, int)
     >('readlink', isLeaf: true);
 
-/// The descriptor's file type and permission bits.
-int _modeOf(int descriptor) {
+/// The descriptor's file type and permission bits, and its identity.
+({int mode, FileIdentity identity}) _statOf(int descriptor) {
   final buffer = calloc<ffi.Uint8>(256);
   final empty = ''.toNativeUtf8();
   try {
     if (_isLinux) {
-      // AT_EMPTY_PATH: the descriptor itself; STATX_TYPE | STATX_MODE.
-      final result = _statx(descriptor, empty, 0x1000, 0x3, buffer);
+      // AT_EMPTY_PATH: the descriptor itself. STATX_TYPE | STATX_MODE |
+      // STATX_INO, each of which the kernel must say it filled.
+      const wanted = 0x1 | 0x2 | 0x100;
+      final result = _statx(descriptor, empty, 0x1000, wanted, buffer);
       final errno = _errnoAfter(result);
       if (result != 0) _throw(errno, 'statx', '');
-      return (buffer + 28).cast<ffi.Uint16>().value;
+      final filled = buffer.cast<ffi.Uint32>().value;
+      if (filled & wanted != wanted) {
+        throw const FileSystemException(
+          'statx left the type, mode or inode out',
+        );
+      }
+      final major = (buffer + 136).cast<ffi.Uint32>().value;
+      final minor = (buffer + 140).cast<ffi.Uint32>().value;
+      return (
+        mode: (buffer + 28).cast<ffi.Uint16>().value,
+        identity: (
+          device: (major << 32) | minor,
+          inode: (buffer + 32).cast<ffi.Uint64>().value,
+        ),
+      );
     }
     final result = _fstat(descriptor, buffer);
     final errno = _errnoAfter(result);
     if (result != 0) _throw(errno, 'fstat', '');
-    return (buffer + 4).cast<ffi.Uint16>().value;
+    return (
+      mode: (buffer + 4).cast<ffi.Uint16>().value,
+      identity: (
+        device: buffer.cast<ffi.Int32>().value,
+        inode: (buffer + 8).cast<ffi.Uint64>().value,
+      ),
+    );
   } finally {
     malloc.free(empty);
     calloc.free(buffer);

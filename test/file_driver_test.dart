@@ -4,7 +4,8 @@ import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart';
 import 'package:is_file_driver/is_file_driver.dart';
-import 'package:is_file_driver/src/kernel_files.dart' show OpenFolder;
+import 'package:is_file_driver/src/kernel_files.dart'
+    show NameInFolder, OpenFolder;
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
@@ -205,8 +206,11 @@ void main() {
       'a named pipe with a reader is refused too, and gets nothing',
       () async {
         // Opened without waiting for a writer, as dart:io cannot.
-        final folder = OpenFolder.at(root.path);
-        final reader = folder.fileBeneath('pipe', forWriting: false);
+        final folder = OpenFolder.at(root);
+        final reader = folder.fileBeneath(
+          RelativePath('pipe'),
+          forWriting: false,
+        );
         addTearDown(() {
           reader.close();
           folder.close();
@@ -492,15 +496,22 @@ void main() {
 
     test('the folders it makes appear only with the file in them', () async {
       final seen = <String>[];
+      final modes = <String>[];
       final watched = FilesUnderRoot(
         root,
         writeFileBytes: (bytes, writeToFile) async {
-          seen.addAll(root.listSync().map((e) => e.path.split('/').last));
+          for (final e in root.listSync()) {
+            seen.add(e.path.split('/').last);
+            // Already the group's, so the suit can remove it if the driver
+            // dies before it is published.
+            modes.add((e.statSync().mode & 0xFFF).toRadixString(8));
+          }
           writeToFile(bytes);
         },
       );
       await watched.write(FileText(RelativePath('new/deep/x.txt'), 'x'));
       expect(seen, [startsWith('.file-driver-')]);
+      expect(modes, ['2770']);
       expect(File('${root.path}/new/deep/x.txt').readAsStringSync(), 'x');
       expect(root.listSync().map((e) => e.path), ['${root.path}/new']);
     });
@@ -544,6 +555,53 @@ void main() {
         expect(root.listSync().map((e) => e.path), ['${root.path}/new']);
       },
     );
+  });
+
+  group('NameInFolder', () {
+    test('is one name, spelled as UTF-8 will write it', () {
+      for (final bad in [
+        '',
+        '.',
+        '..',
+        'a/b',
+        '/abs',
+        'nul\u0000',
+        'lone\uD800',
+        '\uDC00',
+      ]) {
+        expect(NameInFolder.parse(bad), isNull, reason: bad);
+      }
+      expect(NameInFolder.parse('ok \u{1F600}.txt')?.value, 'ok \u{1F600}.txt');
+      expect(NameInFolder.parse('...')?.value, '...');
+    });
+  });
+
+  group('the identity of an open file', () {
+    test('is the same for two opens of one file, and a hard link to it; '
+        'different for another file', () {
+      File('${root.path}/a').writeAsStringSync('x');
+      File('${root.path}/b').writeAsStringSync('x');
+      expect(
+        Process.runSync('ln', ['${root.path}/a', '${root.path}/hard']).exitCode,
+        0,
+      );
+      final folder = OpenFolder.at(root);
+      addTearDown(folder.close);
+      final ids = [
+        for (final name in ['a', 'a', 'hard', 'b'])
+          (() {
+            final f = folder.fileBeneath(RelativePath(name), forWriting: false);
+            try {
+              return f.stat().identity;
+            } finally {
+              f.close();
+            }
+          })(),
+      ];
+      expect(ids[1], ids[0]);
+      expect(ids[2], ids[0]);
+      expect(ids[3], isNot(ids[0]));
+    });
   });
 
   group('whyNothingCanBeOpened', () {

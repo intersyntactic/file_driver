@@ -55,20 +55,34 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
   /// setgid, so what is made in it takes the suit's group.
   static const newFolderMode = 0x5F8; // 2770
 
-  /// Only the driver can open what it is still building.
-  static const _privateFileMode = 0x180; // 0600
-  static const _privateFolderMode = 0x1C0; // 0700
+  /// A file only the driver can open until its bytes are all there. If the
+  /// driver dies first, the suit can still remove it: unlinking needs only
+  /// write access to the folder it is in.
+  static const _stagedFileMode = 0x180; // 0600
 
-  /// Why [root] cannot be opened beneath, as every read and write is, or
-  /// null when it can. A kernel without the call, or a sandbox that blocks
-  /// it, would otherwise make every grant [NothingRan], quietly.
+  /// Why the driver cannot serve [root] as every read and write needs, or
+  /// null when it can: the kernel opens and stats beneath the root, and
+  /// refuses a step above it. A system without those calls, a sandbox that
+  /// blocks them, or a kernel that ignores the confinement would otherwise
+  /// make every grant [NothingRan], or not confined, quietly.
   String? whyNothingCanBeOpened() {
+    if (!kernelCallsKnownHere) {
+      return 'is_file_driver does not know the kernel calls of this system';
+    }
     OpenFolder? top;
-    OpenFolder? again;
+    OpenFile? again;
     try {
-      top = OpenFolder.at(root.absolute.path);
-      again = top.folderBeneath('');
-      return null;
+      top = OpenFolder.at(root);
+      again = top.fileBeneath(RelativePath.root, forWriting: false);
+      if (again.stat().kind != OpenedKind.folder) {
+        return '${root.path} is not a folder';
+      }
+      try {
+        top.folderBeneath(RelativePath('..')).close();
+        return 'the kernel opened a path above ${root.path}';
+      } on LeavesTheFolder {
+        return null;
+      }
     } on LeavesTheFolder catch (e) {
       return '$e';
     } on FileSystemException catch (e) {
@@ -133,8 +147,8 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
     OpenFolder? top;
     OpenFile? file;
     try {
-      top = OpenFolder.at(root.absolute.path);
-      file = top.fileBeneath(path.value, forWriting: false);
+      top = OpenFolder.at(root);
+      file = top.fileBeneath(path, forWriting: false);
       switch (file.stat().kind) {
         case OpenedKind.folder:
           return NothingRan('$path is a folder');
@@ -172,8 +186,8 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
   /// written through rather than replaced; a link to nothing, and a file the
   /// driver cannot write, are [NothingRan].
   ///
-  /// The folders it has to make are built, with the file, inside one folder
-  /// only the driver can open, and appear in one rename that never replaces
+  /// The folders it has to make are built, with the file, under a
+  /// `.file-driver-*` name, and appear in one rename that never replaces
   /// anything. So a write that fails leaves no folder in the root, and never
   /// removes one anyone else made. If it cannot remove what it built, it is
   /// [StoppedPartway].
@@ -197,7 +211,7 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
     OpenFile? old;
     final built = <_Built>[];
     try {
-      final top = OpenFolder.at(root.absolute.path);
+      final top = OpenFolder.at(root);
       opened.add(top);
 
       // The deepest folder on the path that exists.
@@ -207,7 +221,7 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
       for (final segment in folders) {
         final next = _join(under, segment);
         try {
-          folder = top.folderBeneath(next);
+          folder = top.folderBeneath(RelativePath(next));
         } on PathNotFoundException {
           break;
         }
@@ -218,20 +232,22 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
 
       final missing = folders.sublist(existing);
       if (missing.isNotEmpty) {
-        final private = NameInFolder.staged();
-        folder.makeFolderHere(private, _privateFolderMode);
-        var shown = _join(under, private);
+        // Built under a name no one looks for, with the modes it will keep,
+        // so the suit can remove it if the driver dies before publishing.
+        final unpublished = NameInFolder.staged();
+        folder.makeFolderHere(unpublished, newFolderMode);
+        var shown = _join(under, unpublished);
         built.add((
           inFolder: folder,
-          name: private,
+          name: unpublished,
           isFolder: true,
           shown: shown,
         ));
-        final privateTop = folder.folderHere(private);
-        opened.add(privateTop);
-        var inside = privateTop;
+        var inside = folder.folderHere(unpublished);
+        opened.add(inside);
+        inside.setMode(newFolderMode);
         for (final segment in missing.skip(1)) {
-          inside.makeFolderHere(segment, _privateFolderMode);
+          inside.makeFolderHere(segment, newFolderMode);
           shown = _join(shown, segment);
           built.add((
             inFolder: inside,
@@ -244,8 +260,7 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
           inside.setMode(newFolderMode);
         }
         await _stage(inside, name, newFileMode, bytes, built, shown);
-        privateTop.setMode(newFolderMode);
-        folder.publishHere(private, missing.first);
+        folder.publishHere(unpublished, missing.first);
         built.clear();
         return const Ran(Wrote(replaced: false));
       }
@@ -256,12 +271,14 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
       var target = name;
       if (folder.isLinkHere(name)) {
         final linked = _join(under, name);
+        final OpenFile through;
         try {
-          old = top.fileBeneath(linked, forWriting: true);
+          through = top.fileBeneath(RelativePath(linked), forWriting: true);
         } on PathNotFoundException {
           throw _Refused('$path is a link to nothing');
         }
-        final real = top.whereBeneath(old);
+        old = through;
+        final real = top.whereBeneath(through)?.value;
         final slash = real?.lastIndexOf('/') ?? -1;
         final realName = switch (real) {
           final real? => NameInFolder.parse(real.substring(slash + 1)),
@@ -269,15 +286,24 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
         };
         if (real == null || realName == null) throw LeavesTheFolder(linked);
         intoUnder = slash < 0 ? '' : real.substring(0, slash);
-        into = top.folderBeneath(intoUnder);
+        into = top.folderBeneath(RelativePath(intoUnder));
         opened.add(into);
         target = realName;
-        // The name Linux gives a file removed since it was opened, which
-        // ends " (deleted)", is not one to write to.
+        // The name the kernel gave is only a name: the file there now must
+        // be the one the link led to. A file removed since it was opened
+        // (on Linux, named "... (deleted)"), or one swapped in, is not.
+        final OpenFile there;
         try {
-          into.fileHere(target, forWriting: true).close();
+          there = into.fileHere(target, forWriting: true);
         } on PathNotFoundException {
           throw _Refused('$path is a link to a file that was removed');
+        }
+        try {
+          if (there.stat().identity != through.stat().identity) {
+            throw _Refused('$path is a link whose file changed meanwhile');
+          }
+        } finally {
+          there.close();
         }
       } else {
         // Opening to write changes nothing, never creates, and fails as the
@@ -335,7 +361,7 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
     List<_Built> built,
     String under,
   ) async {
-    final file = into.createFileHere(name, _privateFileMode);
+    final file = into.createFileHere(name, _stagedFileMode);
     built.add((
       inFolder: into,
       name: name,

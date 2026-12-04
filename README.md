@@ -13,12 +13,15 @@ suit's root, and records each outcome itself. The design is
   renames it over, so a reader sees the whole old file or the whole new
   one. The new file keeps the old one's permissions, never setuid, setgid or
   sticky; a file with no old one is `0660` and a folder it makes is `2770`,
-  whatever the umask. A relative link inside the root is written through and
-  kept. A link to nothing, a file the driver cannot write, and anything that
+  whatever the umask, as long as the umask leaves the owner's own bits (any
+  of `0007`, `0022`, `0077`). A relative link inside the root is written
+  through and kept, and a write through it is refused if the file the link
+  led to was removed or swapped meanwhile. A link to nothing, a file the driver cannot write, and anything that
   isn't a regular file (a named pipe, a device) are `NothingRan`.
-- The folders a write has to make are built, with the file, inside one
-  folder only the driver can open, and appear in a single rename that never
-  replaces anything. A write that fails leaves no folder behind and never
+- The folders a write has to make are built, with the file, under a
+  `.file-driver-*` name, and appear in a single rename that never replaces
+  anything. If the driver dies before that rename, what it built is the
+  suit's group's to remove. A write that fails leaves no folder behind and never
   touches one anyone else made, so it answers `NothingRan`; if it can't
   remove what it built, it answers `StoppedPartway`, naming what it left.
 - A file holding more than the cap (`FILE_DRIVER_MAX_BYTES`, 8 MiB unless
@@ -64,9 +67,9 @@ that text names where the root happens to be mounted. What the kernel checks
 is where a path leads when it is opened: a folder the loop's programs move
 out of the root after the driver opened it takes that write with it. It is
 still a folder their group can write, so the write reaches nothing they
-couldn't. The service checks the
-call works when it starts, and exits 78 if it doesn't, rather than answer
-every grant `NothingRan`.
+couldn't. When it starts, the service checks that the kernel opens and
+stats beneath the root and refuses a step above it, and exits 78 if not,
+rather than answer every grant `NothingRan` or serve unconfined.
 
 ## Running it
 
@@ -81,7 +84,7 @@ as `file-driver-suit-N`, with:
 - `UMask=0007` on the program units: the driver and the loop's programs are
   different users in the suit's group, so what one makes must stay readable
   and writable by the group. The driver sets its own files' and folders'
-  permissions, so its umask doesn't matter;
+  permissions, so its umask matters only if it takes the owner's bits;
 - a system call filter, if the unit has one, that allows `openat2`;
 - `WatchdogSec=` (at least a second), `NotifyAccess=all` and
   `WatchdogSignal=SIGKILL`: it tells systemd it is alive at half that

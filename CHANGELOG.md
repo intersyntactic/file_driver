@@ -12,8 +12,8 @@
 - A link to nothing is `NothingRan` for a write; it was replaced by a file.
 - A named pipe or device is `NothingRan` at once, read or write; a read of
   a pipe waited for a writer.
-- The folders a write makes are built, with its file, inside a folder only
-  the driver can open, and appear in one rename that never replaces
+- The folders a write makes are built, with its file, under a
+  `.file-driver-*` name, and appear in one rename that never replaces
   anything. A failed write leaves none behind, and a folder the loop's
   programs make meanwhile is theirs: the write is `NothingRan` and their
   folder stays.
@@ -22,11 +22,13 @@
 - Into a folder that exists, the new text goes to one file created beside
   the target, which the rename consumes: no `.file-driver-*` folder is left
   after a write that succeeds.
-- A write through a link whose file is removed meanwhile is `NothingRan`.
+- A write through a link whose file is removed or swapped meanwhile is
+  `NothingRan`: the file at the name must be the one the link led to.
 - New files are `0660` and new folders `2770`, set by the driver, whatever
-  its umask.
-- The service exits 78 at start when the kernel can't open beneath the root
-  (an old kernel, or a system call filter without `openat2`).
+  its umask (as long as the umask leaves the owner's own bits).
+- The service exits 78 at start unless the kernel opens and stats beneath
+  the root and refuses a step above it (an old kernel, a system call filter
+  without `openat2`, a system the driver doesn't know).
 - `FilesUnderRoot`'s `writeFileBytes` is given the bytes and a function that
   writes them to the new file, in place of a `File`.
 
