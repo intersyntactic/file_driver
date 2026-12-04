@@ -15,8 +15,10 @@ suit's root, and records each outcome itself. The design is
   sticky; a file with no old one is `0660` and a folder it makes is `2770`,
   whatever the umask, as long as the umask leaves the owner's own bits (any
   of `0007`, `0022`, `0077`). A relative link inside the root is written
-  through and kept, and a write through it is refused if the file the link
-  led to was removed or swapped meanwhile. A link to nothing, a file the driver cannot write, and anything that
+  through and kept, and a write through it is refused if, by the time the
+  driver looks, the file the link led to was removed or swapped. A swap
+  after that, before the rename, is the same as one after the write: the
+  rename replaces whatever has the name, as any write by name does. A link to nothing, a file the driver cannot write, and anything that
   isn't a regular file (a named pipe, a device) are `NothingRan`.
 - The folders a write has to make are built, with the file, under a
   `.file-driver-*` name, and appear in a single rename that never replaces

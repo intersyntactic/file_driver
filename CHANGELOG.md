@@ -22,8 +22,9 @@
 - Into a folder that exists, the new text goes to one file created beside
   the target, which the rename consumes: no `.file-driver-*` folder is left
   after a write that succeeds.
-- A write through a link whose file is removed or swapped meanwhile is
-  `NothingRan`: the file at the name must be the one the link led to.
+- A write through a link whose file is removed or swapped before the driver
+  checks it is `NothingRan`: the file at the name must be the one the link
+  led to. The rename that publishes is still by name.
 - New files are `0660` and new folders `2770`, set by the driver, whatever
   its umask (as long as the umask leaves the owner's own bits).
 - The service exits 78 at start unless the kernel opens and stats beneath
