@@ -416,9 +416,9 @@ void main() {
       final writing = Completer<void>();
       final files = FilesUnderRoot(
         root,
-        writeFileBytes: (file, bytes) async {
+        writeFileBytes: (bytes, writeToFile) async {
           await writing.future;
-          file.writeAll(bytes);
+          writeToFile(bytes);
         },
       );
       final driver = driverFor(files: files, elapsed: () => elapsed);

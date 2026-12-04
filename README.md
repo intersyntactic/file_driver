@@ -16,10 +16,11 @@ suit's root, and records each outcome itself. The design is
   whatever the umask. A relative link inside the root is written through and
   kept. A link to nothing, a file the driver cannot write, and anything that
   isn't a regular file (a named pipe, a device) are `NothingRan`.
-- A write that fails removes the folders it made, and only those, so it
-  answers `NothingRan`. If one of them can't be removed (something else has
-  been put in it since), it answers `StoppedPartway`, naming the folders it
-  left.
+- The folders a write has to make are built, with the file, inside one
+  folder only the driver can open, and appear in a single rename that never
+  replaces anything. A write that fails leaves no folder behind and never
+  touches one anyone else made, so it answers `NothingRan`; if it can't
+  remove what it built, it answers `StoppedPartway`, naming what it left.
 - A file holding more than the cap (`FILE_DRIVER_MAX_BYTES`, 8 MiB unless
   set) is `NothingRan`, and so is a text that large: every byte is recorded.
 - A grant whose request doesn't decode strictly (an unknown key, a path not
@@ -59,7 +60,11 @@ kernel resolve it: `openat2` with `RESOLVE_BENEATH` on Linux (5.6 or later),
 refuses any step above the root, by `..` or through a link, in the same call
 that opens the file, so a link swapped in between can't lead out. It
 refuses every absolute link too, even one naming a place inside the root:
-that text names where the root happens to be mounted. The service checks the
+that text names where the root happens to be mounted. What the kernel checks
+is where a path leads when it is opened: a folder the loop's programs move
+out of the root after the driver opened it takes that write with it. It is
+still a folder their group can write, so the write reaches nothing they
+couldn't. The service checks the
 call works when it starts, and exits 78 if it doesn't, rather than answer
 every grant `NothingRan`.
 

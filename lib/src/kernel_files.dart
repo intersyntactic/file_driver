@@ -1,5 +1,6 @@
 import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -18,6 +19,35 @@ final class LeavesTheFolder implements Exception {
 /// What an opened descriptor is.
 enum OpenedKind { folder, regularFile, other }
 
+/// One name in a folder: never empty, `.` or `..`, and with no `/` or NUL,
+/// so an operation given it touches that folder's entry and nothing else.
+final class NameInFolder {
+  const NameInFolder._(this.value);
+
+  /// [raw] as one name in a folder, or null when it is not one.
+  static NameInFolder? parse(String raw) =>
+      raw.isEmpty ||
+          raw == '.' || // wire-ok: path syntax, "this folder"
+          raw == '..' || // wire-ok: path syntax, "go up a level"
+          raw.contains('/') ||
+          raw.contains('\u0000')
+      ? null
+      : NameInFolder._(raw);
+
+  /// A name no other entry is likely to have, for something this process
+  /// makes and later renames or removes.
+  static NameInFolder staged() => NameInFolder._(
+    '.file-driver-${_names.nextInt(1 << 32).toRadixString(16)}',
+  );
+
+  static final _names = Random.secure();
+
+  final String value;
+
+  @override
+  String toString() => value;
+}
+
 /// A folder this process holds open. Paths opened from it are resolved by
 /// the kernel, which follows links but refuses any step above the folder, so
 /// no link swapped in between a check and an open can lead out.
@@ -27,7 +57,12 @@ final class OpenFolder {
   /// The folder at [absolutePath], following links on the way to it.
   factory OpenFolder.at(String absolutePath) => OpenFolder._(
     _withNative(absolutePath, (p) {
-      final fd = _openat(_atCurrentFolder, p, _flags.directory, 0);
+      final fd = _openat(
+        _atCurrentFolder,
+        p,
+        _flags.directory | _flags.closeOnExec,
+        0,
+      );
       final errno = _errnoAfter(fd);
       return fd >= 0 ? fd : _throw(errno, 'open', absolutePath);
     }),
@@ -38,7 +73,12 @@ final class OpenFolder {
   /// [path] beneath this folder, links followed, as a folder; the empty path
   /// is this folder again.
   OpenFolder folderBeneath(String path) =>
-      OpenFolder._(_openBeneath(path, _flags.directory));
+      OpenFolder._(_openBeneath(path, _flags.directory | _flags.nonBlocking));
+
+  /// The folder [name] directly in this folder, never through a link.
+  OpenFolder folderHere(NameInFolder name) => OpenFolder._(
+    _openHere(name, _flags.directory | _flags.nonBlocking | _flags.noFollow, 0),
+  );
 
   /// [path] beneath this folder, links followed. For writing, the open never
   /// creates a file and fails as a write would on one this process cannot
@@ -52,19 +92,20 @@ final class OpenFolder {
 
   /// [name], directly in this folder, never through a link: a link there is
   /// an error.
-  OpenFile fileHere(String name, {required bool forWriting}) => OpenFile._(
-    _openHere(
-      name,
-      (forWriting ? _writeOnly : _readOnly) |
-          _flags.nonBlocking |
-          _flags.noFollow,
-      0,
-    ),
-  );
+  OpenFile fileHere(NameInFolder name, {required bool forWriting}) =>
+      OpenFile._(
+        _openHere(
+          name,
+          (forWriting ? _writeOnly : _readOnly) |
+              _flags.nonBlocking |
+              _flags.noFollow,
+          0,
+        ),
+      );
 
   /// A new file named [name] in this folder with permission bits [mode];
   /// an error when anything, a link included, already has that name.
-  OpenFile createFileHere(String name, int mode) => OpenFile._(
+  OpenFile createFileHere(NameInFolder name, int mode) => OpenFile._(
     _openHere(
       name,
       _writeOnly | _flags.create | _flags.exclusive | _flags.noFollow,
@@ -73,7 +114,7 @@ final class OpenFolder {
   );
 
   /// Whether [name] in this folder is a symbolic link.
-  bool isLinkHere(String name) => _withNative(name, (p) {
+  bool isLinkHere(NameInFolder name) => _withNative(name.value, (p) {
     final buffer = malloc<ffi.Uint8>(1);
     try {
       final n = _readlinkat(_descriptor, p, buffer, 1);
@@ -81,43 +122,51 @@ final class OpenFolder {
       if (n >= 0) return true;
       // Not a link, or nothing there at all.
       if (errno == _invalidArgument || errno == _noSuchFile) return false;
-      _throw(errno, 'readlink', name);
+      _throw(errno, 'readlink', name.value);
     } finally {
       malloc.free(buffer);
     }
   });
 
-  /// Makes a folder named [name] in this folder; false when something with
-  /// that name was already there, so this call made nothing.
-  bool makeFolderHere(String name, int mode) => _withNative(name, (p) {
-    final result = _mkdirat(_descriptor, p, mode);
-    final errno = _errnoAfter(result);
-    if (result == 0) return true;
-    if (errno == _alreadyExists) return false;
-    _throw(errno, 'mkdir', name);
-  });
+  /// Makes a new folder named [name] in this folder; an error when anything
+  /// already has that name.
+  void makeFolderHere(NameInFolder name, int mode) =>
+      _withNative(name.value, (p) {
+        final result = _mkdirat(_descriptor, p, mode);
+        final errno = _errnoAfter(result);
+        if (result != 0) _throw(errno, 'mkdir', name.value);
+      });
 
   /// Removes the empty folder [name] in this folder.
-  void removeFolderHere(String name) => _withNative(name, (p) {
+  void removeFolderHere(NameInFolder name) => _withNative(name.value, (p) {
     final result = _unlinkat(_descriptor, p, _flags.removeFolder);
     final errno = _errnoAfter(result);
-    if (result != 0) _throw(errno, 'rmdir', name);
+    if (result != 0) _throw(errno, 'rmdir', name.value);
   });
 
   /// Removes the file [name] in this folder.
-  void removeFileHere(String name) => _withNative(name, (p) {
+  void removeFileHere(NameInFolder name) => _withNative(name.value, (p) {
     final result = _unlinkat(_descriptor, p, 0);
     final errno = _errnoAfter(result);
-    if (result != 0) _throw(errno, 'unlink', name);
+    if (result != 0) _throw(errno, 'unlink', name.value);
   });
 
   /// Renames [from] to [to], both in this folder, replacing what [to] was.
-  void renameHere(String from, String to) => _withNative(
-    from,
-    (f) => _withNative(to, (t) {
-      final result = _renameat(_descriptor, f, _descriptor, t);
+  void renameHere(NameInFolder from, NameInFolder to) => _rename(from, to, 0);
+
+  /// Renames [from] to [to], both in this folder; an error when anything
+  /// already has the name [to], which is left as it was.
+  void publishHere(NameInFolder from, NameInFolder to) =>
+      _rename(from, to, _noReplace);
+
+  void _rename(NameInFolder from, NameInFolder to, int flags) => _withNative(
+    from.value,
+    (f) => _withNative(to.value, (t) {
+      final result = flags == 0
+          ? _renameat(_descriptor, f, _descriptor, t)
+          : _renameNoReplace(_descriptor, f, _descriptor, t, flags);
       final errno = _errnoAfter(result);
-      if (result != 0) _throw(errno, 'rename', to);
+      if (result != 0) _throw(errno, 'rename', to.value);
     }),
   );
 
@@ -138,8 +187,11 @@ final class OpenFolder {
         // Linux refuses with EAGAIN when a rename elsewhere races a `..`
         // step; a fresh try sees the settled tree.
         for (var attempt = 0; ; attempt++) {
-          final fd = _openUnder(_descriptor, p, flags | _flags.closeOnExec);
-          final errno = _errnoAfter(fd);
+          final (:fd, :errno) = _openUnder(
+            _descriptor,
+            p,
+            flags | _flags.closeOnExec,
+          );
           if (fd >= 0) return fd;
           if (errno == _flags.leavesTheFolder) throw LeavesTheFolder(path);
           if (errno == _flags.tryAgain && attempt < 8) continue;
@@ -147,11 +199,12 @@ final class OpenFolder {
         }
       });
 
-  int _openHere(String name, int flags, int mode) => _withNative(name, (p) {
-    final fd = _openat(_descriptor, p, flags | _flags.closeOnExec, mode);
-    final errno = _errnoAfter(fd);
-    return fd >= 0 ? fd : _throw(errno, 'open', name);
-  });
+  int _openHere(NameInFolder name, int flags, int mode) =>
+      _withNative(name.value, (p) {
+        final fd = _openat(_descriptor, p, flags | _flags.closeOnExec, mode);
+        final errno = _errnoAfter(fd);
+        return fd >= 0 ? fd : _throw(errno, 'open', name.value);
+      });
 }
 
 /// A file this process holds open.
@@ -227,7 +280,7 @@ const _readOnly = 0;
 const _writeOnly = 1;
 const _noSuchFile = 2;
 const _interrupted = 4;
-const _alreadyExists = 17;
+const _nameTooLong = 36; // ENAMETOOLONG on Linux, the only caller
 const _invalidArgument = 22;
 const _typeMask = 0xF000;
 const _folderType = 0x4000;
@@ -309,20 +362,35 @@ final int Function(int, ffi.Pointer<Utf8>, int, int) _openat = _libc
     >('openat', isLeaf: true);
 
 /// Opens [path] beneath [folder]: Darwin's `O_RESOLVE_BENEATH`, or Linux's
-/// `openat2` with `RESOLVE_BENEATH`, which glibc has no wrapper for.
-final int Function(int folder, ffi.Pointer<Utf8> path, int flags) _openUnder =
-    _isLinux
-    ? _openat2
-    : (folder, path, flags) => _openat(folder, path, flags | 0x1000, 0);
+/// `openat2` with `RESOLVE_BENEATH`, which glibc has no wrapper for. The
+/// errno is read before anything else runs.
+final ({int fd, int errno}) Function(
+  int folder,
+  ffi.Pointer<Utf8> path,
+  int flags,
+)
+_openUnder = _isLinux ? _openat2 : _openatBeneath;
 
-int _openat2(int folder, ffi.Pointer<Utf8> path, int flags) {
+({int fd, int errno}) _openatBeneath(
+  int folder,
+  ffi.Pointer<Utf8> path,
+  int flags,
+) {
+  final fd = _openat(folder, path, flags | 0x1000, 0);
+  final errno = _errnoAfter(fd);
+  return (fd: fd, errno: errno);
+}
+
+({int fd, int errno}) _openat2(int folder, ffi.Pointer<Utf8> path, int flags) {
   // struct open_how { u64 flags; u64 mode; u64 resolve; }
   final how = calloc<ffi.Uint64>(3);
   try {
     how[0] = flags;
     // RESOLVE_NO_MAGICLINKS | RESOLVE_BENEATH
     how[2] = 0x02 | 0x08;
-    return _syscall(437, folder, path, how, 24);
+    final fd = _syscall(437, folder, path, how, 24);
+    final errno = _errnoAfter(fd);
+    return (fd: fd, errno: errno);
   } finally {
     calloc.free(how);
   }
@@ -371,6 +439,24 @@ final int Function(int, ffi.Pointer<Utf8>, int, ffi.Pointer<Utf8>) _renameat =
       ffi.Int Function(ffi.Int, ffi.Pointer<Utf8>, ffi.Int, ffi.Pointer<Utf8>),
       int Function(int, ffi.Pointer<Utf8>, int, ffi.Pointer<Utf8>)
     >('renameat', isLeaf: true);
+
+/// A rename that fails rather than replace what has the new name: Linux's
+/// `renameat2` with `RENAME_NOREPLACE`, Darwin's `renameatx_np` with
+/// `RENAME_EXCL`.
+final int Function(int, ffi.Pointer<Utf8>, int, ffi.Pointer<Utf8>, int)
+_renameNoReplace = _libc
+    .lookupFunction<
+      ffi.Int Function(
+        ffi.Int,
+        ffi.Pointer<Utf8>,
+        ffi.Int,
+        ffi.Pointer<Utf8>,
+        ffi.UnsignedInt,
+      ),
+      int Function(int, ffi.Pointer<Utf8>, int, ffi.Pointer<Utf8>, int)
+    >(_isLinux ? 'renameat2' : 'renameatx_np', isLeaf: true);
+
+final int _noReplace = _isLinux ? 0x1 : 0x4;
 
 final int Function(int, ffi.Pointer<ffi.Uint8>, int) _read = _libc
     .lookupFunction<
@@ -481,6 +567,8 @@ String _realPath(int descriptor) {
         final n = _readlink(p, buffer, size);
         final errno = _errnoAfter(n);
         if (n < 0) _throw(errno, 'readlink', '/proc/self/fd/$descriptor');
+        // A full buffer may be a cut path: refuse rather than use it.
+        if (n >= size) _throw(_nameTooLong, 'readlink', '');
         return buffer.cast<Utf8>().toDartString(length: n);
       });
     }

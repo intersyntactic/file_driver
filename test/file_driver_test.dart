@@ -195,6 +195,12 @@ void main() {
       );
     }, timeout: const Timeout(Duration(seconds: 5)));
 
+    test('a named pipe on the way to a file is refused at once', () async {
+      nothingRan(await files.read(RelativePath('pipe/x')));
+      nothingRan(await files.write(FileText(RelativePath('pipe/x'), 'x')));
+      nothingRan(await files.write(FileText(RelativePath('pipe/x/y'), 'x')));
+    }, timeout: const Timeout(Duration(seconds: 5)));
+
     test(
       'a named pipe with a reader is refused too, and gets nothing',
       () async {
@@ -449,16 +455,12 @@ void main() {
   );
 
   group('a write that fails after making its folders', () {
-    /// Files whose writes fail at the disk, the way a full one does, after
-    /// [before] has run.
-    Future<FilesUnderRoot> failingDisk({void Function()? before}) async =>
-        FilesUnderRoot(
-          root,
-          writeFileBytes: (file, bytes) async {
-            before?.call();
-            throw const FileSystemException('No space left on device');
-          },
-        );
+    /// Files whose writes fail at the disk, the way a full one does.
+    Future<FilesUnderRoot> failingDisk() async => FilesUnderRoot(
+      root,
+      writeFileBytes: (bytes, writeToFile) async =>
+          throw const FileSystemException('No space left on device'),
+    );
 
     test('removes the folders it made, so nothing ran', () async {
       final failing = await failingDisk();
@@ -488,24 +490,60 @@ void main() {
       expect(root.listSync().map((e) => e.path), ['${root.path}/a.txt']);
     });
 
-    test('stopped partway when a folder it made is no longer empty', () async {
-      final failing = await failingDisk(
-        before: () =>
-            File('${root.path}/new/other.txt').writeAsStringSync('theirs'),
+    test('the folders it makes appear only with the file in them', () async {
+      final seen = <String>[];
+      final watched = FilesUnderRoot(
+        root,
+        writeFileBytes: (bytes, writeToFile) async {
+          seen.addAll(root.listSync().map((e) => e.path.split('/').last));
+          writeToFile(bytes);
+        },
       );
-      switch (await failing.write(FileText(RelativePath('new/x.txt'), 'x'))) {
-        case StoppedPartway(:final why, :final done):
-          expect(
-            why,
-            'new/x.txt: No space left on device; it left behind new, '
-            'which it could not remove',
-          );
-          expect(done, isNull);
-        case final other:
-          fail('$other');
-      }
-      expect(File('${root.path}/new/other.txt').readAsStringSync(), 'theirs');
+      await watched.write(FileText(RelativePath('new/deep/x.txt'), 'x'));
+      expect(seen, [startsWith('.file-driver-')]);
+      expect(File('${root.path}/new/deep/x.txt').readAsStringSync(), 'x');
+      expect(root.listSync().map((e) => e.path), ['${root.path}/new']);
     });
+
+    test('a folder someone else makes meanwhile is theirs: the write is '
+        'refused and their folder and file kept', () async {
+      final racing = FilesUnderRoot(
+        root,
+        writeFileBytes: (bytes, writeToFile) async {
+          File('${root.path}/new/other.txt')
+            ..createSync(recursive: true)
+            ..writeAsStringSync('theirs');
+          writeToFile(bytes);
+        },
+      );
+      expect(
+        nothingRan(
+          await racing.write(FileText(RelativePath('new/x.txt'), 'x')),
+        ),
+        startsWith('new/x.txt: '),
+      );
+      expect(File('${root.path}/new/other.txt').readAsStringSync(), 'theirs');
+      expect(File('${root.path}/new/x.txt').existsSync(), isFalse);
+      expect(root.listSync().map((e) => e.path), ['${root.path}/new']);
+    });
+
+    test(
+      'an empty folder someone else makes meanwhile is not replaced',
+      () async {
+        final racing = FilesUnderRoot(
+          root,
+          writeFileBytes: (bytes, writeToFile) async {
+            Directory('${root.path}/new').createSync();
+            writeToFile(bytes);
+          },
+        );
+        nothingRan(
+          await racing.write(FileText(RelativePath('new/x.txt'), 'x')),
+        );
+        expect(Directory('${root.path}/new').listSync(), isEmpty);
+        expect(root.listSync().map((e) => e.path), ['${root.path}/new']);
+      },
+    );
   });
 
   group('whyNothingCanBeOpened', () {
