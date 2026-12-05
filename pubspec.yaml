@@ -2,7 +2,7 @@ name: is_file_driver
 description: >-
   intersyntactic's file driver: takes one suit's file grants from the
   logbook, carries them out under that suit's root, and records each outcome.
-version: 0.11.5
+version: 0.11.6
 repository: https://github.com/intersyntactic/file_driver
 
 environment:
@@ -13,8 +13,8 @@ dependencies:
   ffi: ^2.2.0
   is_content_id: ^0.2.0
   is_file_request_vocabulary: ^0.4.0
-  is_logbook_client: ^0.9.0
-  is_logbook_format: ^0.2.0
+  is_logbook_client: ^0.10.0
+  is_logbook_format: ^0.3.0
   is_outcome_vocabulary: ^0.1.0
   is_pool_user_vocabulary: ^0.2.0
   is_relative_path_vocabulary: ^0.2.1
