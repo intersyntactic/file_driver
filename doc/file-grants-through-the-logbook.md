@@ -155,8 +155,10 @@ The folder the driver and the loop's programs share moves from
   can't run a file they wrote there (`./x.sh` is refused). `sh x.sh` still
   runs: that is a listed program reading a file. A chmod syscall filter
   would stop `chmod +x` itself, but it broke git, so it is out.
-- A file the driver writes is owned by `file-driver-suit-N`. The loop's
-  programs can change its contents through the group but can't `chmod` it.
+- A file the driver writes is owned by `file-driver-suit-N`. It keeps the
+  old file's group, and its group gets what the owner had, so the loop's
+  programs can still do with it what they could before. They can't `chmod`
+  it.
   They can still replace it, because they can write the folder.
 
 ## What can still go wrong

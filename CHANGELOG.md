@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.2
+
+- A write no longer locks the loop's programs out of their own file. The
+  new file is the driver's, so they reach it through the group: it keeps
+  the old file's group, and the group gets what the owner had (`0760`
+  becomes `0770`, `0600` becomes `0660`). Before, a `0760` file lost its
+  execute bit for them, and in a folder with setgid cleared every file the
+  driver wrote took the driver's own group and shut them out.
+- A file or folder a write makes takes its folder's group, set by the
+  driver rather than left to setgid.
+- A change of group the driver may not make (a file whose group it is not
+  in) is `NothingRan`, with nothing changed.
+
 ## 0.11.1
 
 - Published to pub.dev. No change to what the driver does.

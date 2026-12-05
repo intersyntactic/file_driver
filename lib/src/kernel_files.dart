@@ -208,7 +208,12 @@ final class OpenFolder {
         : null;
   }
 
+  /// This folder's group.
+  int get group => _statOf(_descriptor).group;
+
   void setMode(int mode) => _setMode(_descriptor, mode);
+
+  void setGroup(int group) => _setGroup(_descriptor, group);
 
   void close() => _close(_descriptor);
 
@@ -245,10 +250,10 @@ final class OpenFile {
 
   final int _descriptor;
 
-  /// What this is, its permission bits, and which file it is: two opens
-  /// with the same [FileIdentity] are the same file.
-  ({OpenedKind kind, int mode, FileIdentity identity}) stat() {
-    final (:mode, :identity) = _statOf(_descriptor);
+  /// What this is, its permission bits, its group, and which file it is:
+  /// two opens with the same [FileIdentity] are the same file.
+  ({OpenedKind kind, int mode, int group, FileIdentity identity}) stat() {
+    final (:mode, :group, :identity) = _statOf(_descriptor);
     return (
       kind: switch (mode & _typeMask) {
         _folderType => OpenedKind.folder,
@@ -256,6 +261,7 @@ final class OpenFile {
         _ => OpenedKind.other,
       },
       mode: mode & 0xFFF,
+      group: group,
       identity: identity,
     );
   }
@@ -306,6 +312,8 @@ final class OpenFile {
   }
 
   void setMode(int mode) => _setMode(_descriptor, mode);
+
+  void setGroup(int group) => _setGroup(_descriptor, group);
 
   void close() => _close(_descriptor);
 }
@@ -528,6 +536,12 @@ final int Function(int, int) _fchmod = _libc
       int Function(int, int)
     >('fchmod', isLeaf: true);
 
+final int Function(int, int, int) _fchown = _libc
+    .lookupFunction<
+      ffi.Int Function(ffi.Int, ffi.Uint32, ffi.Uint32),
+      int Function(int, int, int)
+    >('fchown', isLeaf: true);
+
 final ffi.Pointer<Utf8> Function(int) _strerror = _libc
     .lookupFunction<
       ffi.Pointer<Utf8> Function(ffi.Int),
@@ -575,28 +589,30 @@ final int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint8>, int) _readlink =
       int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint8>, int)
     >('readlink', isLeaf: true);
 
-/// The descriptor's file type and permission bits, and its identity.
-({int mode, FileIdentity identity}) _statOf(int descriptor) {
+/// The descriptor's file type and permission bits, its group, and its
+/// identity.
+({int mode, int group, FileIdentity identity}) _statOf(int descriptor) {
   final buffer = calloc<ffi.Uint8>(256);
   final empty = ''.toNativeUtf8();
   try {
     if (_isLinux) {
       // AT_EMPTY_PATH: the descriptor itself. STATX_TYPE | STATX_MODE |
-      // STATX_INO, each of which the kernel must say it filled.
-      const wanted = 0x1 | 0x2 | 0x100;
+      // STATX_GID | STATX_INO, each of which the kernel must say it filled.
+      const wanted = 0x1 | 0x2 | 0x10 | 0x100;
       final result = _statx(descriptor, empty, 0x1000, wanted, buffer);
       final errno = _errnoAfter(result);
       if (result != 0) _throw(errno, 'statx', '');
       final filled = buffer.cast<ffi.Uint32>().value;
       if (filled & wanted != wanted) {
         throw const FileSystemException(
-          'statx left the type, mode or inode out',
+          'statx left the type, mode, group or inode out',
         );
       }
       final major = (buffer + 136).cast<ffi.Uint32>().value;
       final minor = (buffer + 140).cast<ffi.Uint32>().value;
       return (
         mode: (buffer + 28).cast<ffi.Uint16>().value,
+        group: (buffer + 24).cast<ffi.Uint32>().value,
         identity: (
           device: (major << 32) | minor,
           inode: (buffer + 32).cast<ffi.Uint64>().value,
@@ -608,6 +624,7 @@ final int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint8>, int) _readlink =
     if (result != 0) _throw(errno, 'fstat', '');
     return (
       mode: (buffer + 4).cast<ffi.Uint16>().value,
+      group: (buffer + 20).cast<ffi.Uint32>().value,
       identity: (
         device: buffer.cast<ffi.Int32>().value,
         inode: (buffer + 8).cast<ffi.Uint64>().value,
@@ -648,6 +665,16 @@ void _setMode(int descriptor, int mode) {
   final result = _fchmod(descriptor, mode);
   final errno = _errnoAfter(result);
   if (result != 0) _throw(errno, 'chmod', '');
+}
+
+/// Gives the descriptor's file the group [group], keeping its owner; does
+/// nothing when it already has that group.
+void _setGroup(int descriptor, int group) {
+  if (_statOf(descriptor).group == group) return;
+  // An owner of (uid_t)-1 leaves the owner as it is.
+  final result = _fchown(descriptor, 0xFFFFFFFF, group);
+  final errno = _errnoAfter(result);
+  if (result != 0) _throw(errno, 'chown', '');
 }
 
 void _close(int descriptor) => _closeNative(descriptor);
