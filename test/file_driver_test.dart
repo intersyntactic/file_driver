@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart';
 import 'package:is_file_driver/is_file_driver.dart';
+import 'package:is_file_driver/src/kernel_files.dart'
+    show NameInFolder, OpenFolder;
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
@@ -118,11 +120,109 @@ void main() {
 
     test('a link that stays inside is followed', () async {
       Directory('${root.path}/real').createSync();
-      Link('${root.path}/alias').createSync('${root.path}/real');
+      Link('${root.path}/alias').createSync('real');
       await files.write(FileText(RelativePath('alias/a.txt'), 'in'));
       expect(File('${root.path}/real/a.txt').readAsStringSync(), 'in');
       expect(await readText('alias/a.txt'), 'in');
     });
+
+    test('a link that climbs and lands back inside is followed', () async {
+      Directory('${root.path}/a/b').createSync(recursive: true);
+      Directory('${root.path}/c').createSync();
+      Link('${root.path}/a/b/sib').createSync('../../c');
+      await files.write(FileText(RelativePath('a/b/sib/x.txt'), 'in'));
+      expect(File('${root.path}/c/x.txt').readAsStringSync(), 'in');
+    });
+
+    // The kernel resolves beneath the root and refuses every absolute link,
+    // even one that names a place inside it: the text names where the root
+    // happens to be mounted, which the driver does not trust.
+    test('an absolute link is refused, even one that lands inside', () async {
+      File('${root.path}/real.txt').writeAsStringSync('kept');
+      Link('${root.path}/abs.txt').createSync('${root.path}/real.txt');
+      expect(
+        nothingRan(await files.read(RelativePath('abs.txt'))),
+        'abs.txt is outside the root',
+      );
+      nothingRan(await files.write(FileText(RelativePath('abs.txt'), 'x')));
+      expect(File('${root.path}/real.txt').readAsStringSync(), 'kept');
+    });
+
+    test('a link to nothing inside: the write is refused and the link kept, '
+        'with nothing made where it points', () async {
+      Link('${root.path}/dangle').createSync('nowhere.txt');
+      expect(
+        nothingRan(await files.write(FileText(RelativePath('dangle'), 'x'))),
+        'dangle is a link to nothing',
+      );
+      expect(Link('${root.path}/dangle').targetSync(), 'nowhere.txt');
+      expect(File('${root.path}/nowhere.txt').existsSync(), isFalse);
+      expect(
+        await files.read(RelativePath('dangle')),
+        isA<Ran<ReadResult>>().having(
+          (r) => r.output,
+          'output',
+          isA<ReadMissing>(),
+        ),
+      );
+    });
+
+    test('a link loop is refused, not thrown', () async {
+      Link('${root.path}/loop').createSync('loop');
+      nothingRan(await files.read(RelativePath('loop')));
+      nothingRan(await files.read(RelativePath('loop/x')));
+      nothingRan(await files.write(FileText(RelativePath('loop'), 'x')));
+      nothingRan(await files.write(FileText(RelativePath('loop/x'), 'x')));
+    });
+  });
+
+  group('what is not a regular file', () {
+    late String fifo;
+    setUp(() {
+      fifo = '${root.path}/pipe';
+      expect(Process.runSync('mkfifo', [fifo]).exitCode, 0);
+    });
+
+    // Opening a named pipe waits for its other end; these would hang.
+    test('a named pipe is refused at once, read or write', () async {
+      expect(
+        nothingRan(await files.read(RelativePath('pipe'))),
+        'pipe is not a regular file',
+      );
+      nothingRan(await files.write(FileText(RelativePath('pipe'), 'x')));
+      expect(
+        FileSystemEntity.typeSync(fifo, followLinks: false),
+        FileSystemEntityType.pipe,
+      );
+    }, timeout: const Timeout(Duration(seconds: 5)));
+
+    test('a named pipe on the way to a file is refused at once', () async {
+      nothingRan(await files.read(RelativePath('pipe/x')));
+      nothingRan(await files.write(FileText(RelativePath('pipe/x'), 'x')));
+      nothingRan(await files.write(FileText(RelativePath('pipe/x/y'), 'x')));
+    }, timeout: const Timeout(Duration(seconds: 5)));
+
+    test(
+      'a named pipe with a reader is refused too, and gets nothing',
+      () async {
+        // Opened without waiting for a writer, as dart:io cannot.
+        final folder = OpenFolder.at(root);
+        final reader = folder.fileBeneath(
+          RelativePath('pipe'),
+          forWriting: false,
+        );
+        addTearDown(() {
+          reader.close();
+          folder.close();
+        });
+        expect(
+          nothingRan(await files.write(FileText(RelativePath('pipe'), 'x'))),
+          'pipe is not a regular file',
+        );
+        expect(reader.readUpTo(10), isEmpty);
+      },
+      timeout: const Timeout(Duration(seconds: 5)),
+    );
   });
 
   group('read', () {
@@ -288,6 +388,18 @@ void main() {
       ]);
     });
 
+    test('gives what it makes group read and write, whatever the umask: '
+        'files 0660, folders 2770', () async {
+      await files.write(FileText(RelativePath('m/n/f.txt'), 'x'));
+      String mode(String rel) =>
+          (FileStat.statSync('${root.path}/$rel').mode & 0xFFF).toRadixString(
+            8,
+          );
+      expect(mode('m/n/f.txt'), '660');
+      expect(mode('m'), '2770');
+      expect(mode('m/n'), '2770');
+    });
+
     for (final mode in ['600', '755', '640']) {
       test('keeps the permissions of the file it replaces: $mode', () async {
         final f = File('${root.path}/p')..writeAsStringSync('x');
@@ -325,7 +437,7 @@ void main() {
 
     test('writes through a link inside the root, keeping the link', () async {
       File('${root.path}/real.txt').writeAsStringSync('old');
-      Link('${root.path}/alias.txt').createSync('${root.path}/real.txt');
+      Link('${root.path}/alias.txt').createSync('real.txt');
       await files.write(FileText(RelativePath('alias.txt'), 'new'));
       expect(FileSystemEntity.isLinkSync('${root.path}/alias.txt'), isTrue);
       expect(File('${root.path}/real.txt').readAsStringSync(), 'new');
@@ -347,16 +459,12 @@ void main() {
   );
 
   group('a write that fails after making its folders', () {
-    /// Files whose writes fail at the disk, the way a full one does, after
-    /// [before] has run.
-    Future<FilesUnderRoot> failingDisk({void Function()? before}) async =>
-        FilesUnderRoot(
-          root,
-          writeFileBytes: (file, bytes) async {
-            before?.call();
-            throw const FileSystemException('No space left on device');
-          },
-        );
+    /// Files whose writes fail at the disk, the way a full one does.
+    Future<FilesUnderRoot> failingDisk() async => FilesUnderRoot(
+      root,
+      writeFileBytes: (bytes, writeToFile) async =>
+          throw const FileSystemException('No space left on device'),
+    );
 
     test('removes the folders it made, so nothing ran', () async {
       final failing = await failingDisk();
@@ -386,23 +494,126 @@ void main() {
       expect(root.listSync().map((e) => e.path), ['${root.path}/a.txt']);
     });
 
-    test('stopped partway when a folder it made is no longer empty', () async {
-      final failing = await failingDisk(
-        before: () =>
-            File('${root.path}/new/other.txt').writeAsStringSync('theirs'),
+    test('the folders it makes appear only with the file in them', () async {
+      final seen = <String>[];
+      final modes = <String>[];
+      final watched = FilesUnderRoot(
+        root,
+        writeFileBytes: (bytes, writeToFile) async {
+          for (final e in root.listSync()) {
+            seen.add(e.path.split('/').last);
+            // Already the group's, so the suit can remove it if the driver
+            // dies before it is published.
+            modes.add((e.statSync().mode & 0xFFF).toRadixString(8));
+          }
+          writeToFile(bytes);
+        },
       );
-      switch (await failing.write(FileText(RelativePath('new/x.txt'), 'x'))) {
-        case StoppedPartway(:final why, :final done):
-          expect(
-            why,
-            'new/x.txt: No space left on device; it left behind new, '
-            'which it could not remove',
-          );
-          expect(done, isNull);
-        case final other:
-          fail('$other');
-      }
+      await watched.write(FileText(RelativePath('new/deep/x.txt'), 'x'));
+      expect(seen, [startsWith('.file-driver-')]);
+      expect(modes, ['2770']);
+      expect(File('${root.path}/new/deep/x.txt').readAsStringSync(), 'x');
+      expect(root.listSync().map((e) => e.path), ['${root.path}/new']);
+    });
+
+    test('a folder someone else makes meanwhile is theirs: the write is '
+        'refused and their folder and file kept', () async {
+      final racing = FilesUnderRoot(
+        root,
+        writeFileBytes: (bytes, writeToFile) async {
+          File('${root.path}/new/other.txt')
+            ..createSync(recursive: true)
+            ..writeAsStringSync('theirs');
+          writeToFile(bytes);
+        },
+      );
+      expect(
+        nothingRan(
+          await racing.write(FileText(RelativePath('new/x.txt'), 'x')),
+        ),
+        startsWith('new/x.txt: '),
+      );
       expect(File('${root.path}/new/other.txt').readAsStringSync(), 'theirs');
+      expect(File('${root.path}/new/x.txt').existsSync(), isFalse);
+      expect(root.listSync().map((e) => e.path), ['${root.path}/new']);
+    });
+
+    test(
+      'an empty folder someone else makes meanwhile is not replaced',
+      () async {
+        final racing = FilesUnderRoot(
+          root,
+          writeFileBytes: (bytes, writeToFile) async {
+            Directory('${root.path}/new').createSync();
+            writeToFile(bytes);
+          },
+        );
+        nothingRan(
+          await racing.write(FileText(RelativePath('new/x.txt'), 'x')),
+        );
+        expect(Directory('${root.path}/new').listSync(), isEmpty);
+        expect(root.listSync().map((e) => e.path), ['${root.path}/new']);
+      },
+    );
+  });
+
+  group('NameInFolder', () {
+    test('is one name, spelled as UTF-8 will write it', () {
+      for (final bad in [
+        '',
+        '.',
+        '..',
+        'a/b',
+        '/abs',
+        'nul\u0000',
+        'lone\uD800',
+        '\uDC00',
+      ]) {
+        expect(NameInFolder.parse(bad), isNull, reason: bad);
+      }
+      expect(NameInFolder.parse('ok \u{1F600}.txt')?.value, 'ok \u{1F600}.txt');
+      expect(NameInFolder.parse('...')?.value, '...');
+    });
+  });
+
+  group('the identity of an open file', () {
+    test('is the same for two opens of one file, and a hard link to it; '
+        'different for another file', () {
+      File('${root.path}/a').writeAsStringSync('x');
+      File('${root.path}/b').writeAsStringSync('x');
+      expect(
+        Process.runSync('ln', ['${root.path}/a', '${root.path}/hard']).exitCode,
+        0,
+      );
+      final folder = OpenFolder.at(root);
+      addTearDown(folder.close);
+      final ids = [
+        for (final name in ['a', 'a', 'hard', 'b'])
+          (() {
+            final f = folder.fileBeneath(RelativePath(name), forWriting: false);
+            try {
+              return f.stat().identity;
+            } finally {
+              f.close();
+            }
+          })(),
+      ];
+      expect(ids[1], ids[0]);
+      expect(ids[2], ids[0]);
+      expect(ids[3], isNot(ids[0]));
+    });
+  });
+
+  group('whyNothingCanBeOpened', () {
+    test('is null where the kernel opens beneath the root', () {
+      expect(files.whyNothingCanBeOpened(), isNull);
+    });
+
+    test('names a root that is not there', () {
+      expect(
+        FilesUnderRoot(Directory('${base.path}/gone')).whyNothingCanBeOpened(),
+        '${base.path}/gone: No such file or directory',
+      );
     });
   });
 

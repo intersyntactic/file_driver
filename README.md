@@ -11,12 +11,21 @@ suit's root, and records each outcome itself. The design is
 - `write` writes the text as UTF-8, creating the folders it is in, and says
   whether it replaced a file. It writes a new file beside the old one and
   renames it over, so a reader sees the whole old file or the whole new
-  one. The new file keeps the old one's permissions, a link inside the root
-  is written through and kept, and a file the driver cannot write is
-  `NothingRan`.
-- A write that fails removes the folders it made, so it answers
-  `NothingRan`. If one of them can't be removed (something else has been
-  put in it since), it answers `StoppedPartway`, naming the folders it left.
+  one. The new file keeps the old one's permissions, never setuid, setgid or
+  sticky; a file with no old one is `0660` and a folder it makes is `2770`,
+  whatever the umask, as long as the umask leaves the owner's own bits (any
+  of `0007`, `0022`, `0077`). A relative link inside the root is written
+  through and kept, and a write through it is refused if, by the time the
+  driver looks, the file the link led to was removed or swapped. A swap
+  after that, before the rename, is the same as one after the write: the
+  rename replaces whatever has the name, as any write by name does. A link to nothing, a file the driver cannot write, and anything that
+  isn't a regular file (a named pipe, a device) are `NothingRan`.
+- The folders a write has to make are built, with the file, under a
+  `.file-driver-*` name, and appear in a single rename that never replaces
+  anything. If the driver dies before that rename, what it built is the
+  suit's group's to remove. A write that fails leaves no folder behind and never
+  touches one anyone else made, so it answers `NothingRan`; if it can't
+  remove what it built, it answers `StoppedPartway`, naming what it left.
 - A file holding more than the cap (`FILE_DRIVER_MAX_BYTES`, 8 MiB unless
   set) is `NothingRan`, and so is a text that large: every byte is recorded.
 - A grant whose request doesn't decode strictly (an unknown key, a path not
@@ -49,13 +58,20 @@ group. That group is the wall: a read or write reaches what the group can
 and no more. The loop's programs run as `suit-N`, which can neither read
 grants nor write answers, since the logbook refuses them both.
 
-The airlock refuses a path whose text leaves the root. This driver refuses
-one that leaves it through a symlink, at the moment it reads or writes, by
-resolving the path to a real one with `isInsideTree` from
-[is_path_confinement](https://pub.dev/packages/is_path_confinement). That
-check guards against mistakes; it is not the wall. A link can be swapped
-between the check and the open, which is why one driver runs per suit, and
-not one privileged driver for every suit.
+The airlock refuses a path whose text leaves the root. Within the group's
+reach, this driver opens every path from a handle on the root and lets the
+kernel resolve it: `openat2` with `RESOLVE_BENEATH` on Linux (5.6 or later),
+`openat` with `O_RESOLVE_BENEATH` on macOS. The kernel follows each link but
+refuses any step above the root, by `..` or through a link, in the same call
+that opens the file, so a link swapped in between can't lead out. It
+refuses every absolute link too, even one naming a place inside the root:
+that text names where the root happens to be mounted. What the kernel checks
+is where a path leads when it is opened: a folder the loop's programs move
+out of the root after the driver opened it takes that write with it. It is
+still a folder their group can write, so the write reaches nothing they
+couldn't. When it starts, the service checks that the kernel opens and
+stats beneath the root and refuses a step above it, and exits 78 if not,
+rather than answer every grant `NothingRan` or serve unconfined.
 
 ## Running it
 
@@ -67,10 +83,11 @@ as `file-driver-suit-N`, with:
 - `FILE_DRIVER_LOGBOOK_WRITE_SOCKET` and `FILE_DRIVER_LOGBOOK_READ_SOCKET`:
   the logbook's sockets;
 - `FILE_DRIVER_MAX_BYTES`: optional, the cap above;
-- `UMask=0007`: the driver and the loop's programs are different users in
-  the suit's group, so what one makes must stay readable and writable by
-  the group. Under the usual `0022`, a file the driver writes would be one
-  the loop's programs can't change;
+- `UMask=0007` on the program units: the driver and the loop's programs are
+  different users in the suit's group, so what one makes must stay readable
+  and writable by the group. The driver sets its own files' and folders'
+  permissions, so its umask matters only if it takes the owner's bits;
+- a system call filter, if the unit has one, that allows `openat2`;
 - `WatchdogSec=` (at least a second), `NotifyAccess=all` and
   `WatchdogSignal=SIGKILL`: it tells systemd it is alive at half that
   interval, through `systemd-notify`, and stops telling it once starting,
