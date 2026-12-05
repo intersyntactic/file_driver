@@ -77,7 +77,7 @@ the driver both read and write.
    carries the grant out. Body: `{"proposed"}`, copied from the grant.
 4. **`outcome-of-proposed-action`**, by the driver, extending its `taken`.
    Its body is exactly `outcomeOfProposedActionToJson(proposed, result)`,
-   as today, so loop-launcher routes it to the loop by `proposed` alone.
+   as today, so trajectory_runner routes it to the loop by `proposed` alone.
 5. **`file-driver-stopped`**, by `ExecStopPost=` in `file-driver@`, which
    runs as the driver's user. Body: `{"suit", "run", "result"}`: the same
    `run` as the `serving` it ends, and systemd's `$SERVICE_RESULT`
@@ -170,7 +170,7 @@ The folder the driver and the loop's programs share moves from
   `serving`.
 - **A grant can outlive its trajectory.** A trajectory may close while its
   suit's driver is still behind on grants, and the suit is then wiped and
-  worn by the next one. Every new wearer gets a fresh driver: loop_launcher
+  worn by the next one. Every new wearer gets a fresh driver: trajectory_runner
   stops both program units and wipes the suit before handing it out, and
   `file-driver@` is `PartOf=` those units with `Restart=no`. The new
   driver's `serving` then cuts off every older grant, and the airlock
@@ -209,7 +209,7 @@ The folder the driver and the loop's programs share moves from
   the program units with `Restart=no`, so a new wearer gets a new driver. The proof step "the file is suit-16's" becomes
   owner `file-driver-suit-16`, group `suit-16`.
 - **logbook**: nothing.
-- **loop-launcher, agent_loop**: nothing. The outcome is the one they
+- **trajectory_runner, agent_loop**: nothing. The outcome is the one they
   already route and wait for.
 
 ## Checked on the box
