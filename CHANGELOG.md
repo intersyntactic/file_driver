@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.4
+
+- Each grant is carried out on an isolate of its own. Every read and write
+  is a kernel call that holds its isolate until it returns, so a slow disk
+  used to stop the watchdog's ping too, and systemd stopped a driver that
+  was only waiting on the disk. A grant that outlasts the watchdog's
+  interval still stops the driver, as before.
+- `FileDriver` takes `answerGrant`, which carries a grant out:
+  `answerOnAnotherIsolate` unless given.
+
 ## 0.11.3
 
 - `is_logbook_client: ^0.8.0`, so the driver reads an is_logbook 0.7.2 or
