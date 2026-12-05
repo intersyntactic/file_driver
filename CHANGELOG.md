@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1
+
+- Published to pub.dev. No change to what the driver does.
+- The design note moves from `docs/` to `doc/`, pub's layout.
+
 ## 0.11.0
 
 - Every read and write opens its path from a handle on the root, and the
