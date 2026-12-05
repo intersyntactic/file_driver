@@ -61,6 +61,22 @@ group. That group is the wall: a read or write reaches what the group can
 and no more. The loop's programs run as `suit-N`, which can neither read
 grants nor write answers, since the logbook refuses them both.
 
+The wall runs one way. Being in the suit's group lets the driver reach the
+suit's files; it gives the loop's programs nothing over the driver, since
+stopping, tracing or reading the memory of a process takes being its user.
+That holds while the box keeps the driver's own things out of the group's
+reach, as [Running it](#running-it) lists.
+
+An outcome says what the driver did, not what the root holds afterwards.
+The loop's programs can write any file in the root the driver can, at any
+moment, including between the driver's write and its outcome. They can
+swap the `.file-driver-*` file it staged before the rename puts it in
+place, and the outcome still says the driver wrote it. That gives them no
+reach they lacked, since they could write that name themselves; it only
+makes the record wrong about their own file. Staging in a folder only the
+driver can write would close it, but a driver that died mid-write would
+then leave a folder the suit couldn't remove.
+
 The airlock refuses a path whose text leaves the root. Within the group's
 reach, this driver opens every path from a handle on the root and lets the
 kernel resolve it: `openat2` with `RESOLVE_BENEATH` on Linux (5.6 or later),
@@ -81,6 +97,15 @@ rather than answer every grant `NothingRan` or serve unconfined.
 systemd starts `file-driver@suit-N` with its suit's program unit (infra's),
 as `file-driver-suit-N`, with:
 
+- `file-driver-suit-N`'s own group as its primary group, and `suit-N`,
+  `readers` and `senders` as supplementary groups, so nothing it makes
+  outside the root is the suit's group's;
+- the driver's program (Dart, the package cache it runs from) and its
+  unit's files not writable by `suit-N`;
+- `fs.protected_hardlinks` and `fs.protected_symlinks` at 1, so the loop's
+  programs can't hard-link a file of the driver's, or plant a link it
+  follows in a shared folder such as `/tmp`;
+- `LimitCORE=0`, so a crash leaves no dump of what the driver held;
 - `FILE_DRIVER_SUIT`: `suit-N`;
 - `FILE_DRIVER_ROOT`: the suit's root, `/srv/<root>/suit-N`;
 - `FILE_DRIVER_LOGBOOK_WRITE_SOCKET` and `FILE_DRIVER_LOGBOOK_READ_SOCKET`:
@@ -95,7 +120,9 @@ as `file-driver-suit-N`, with:
   `WatchdogSignal=SIGKILL`: it tells systemd it is alive at half that
   interval, through `systemd-notify`, and stops telling it once starting,
   or one grant, has taken the whole interval, so a hung driver is stopped
-  without a core dump of what it held;
+  without a core dump of what it held. `NotifyAccess=all` lets any process
+  in the driver's own unit tell systemd it is alive, which is why the
+  loop's programs must run in a unit of their own;
 - `ExecStopPost=` running `stopped` with the same `FILE_DRIVER_SUIT` and
   write socket.
 
