@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.3
+
+- `is_logbook_client: ^0.8.0`, so the driver reads an is_logbook 0.7.2 or
+  later service, which can answer `tip` with `nochain`. The driver never
+  asks for a tip, so nothing it does changes.
+
 ## 0.11.2
 
 - A write no longer locks the loop's programs out of their own file. The
