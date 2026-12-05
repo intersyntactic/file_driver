@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.6
+
+- `is_logbook_client: ^0.10.0` and `is_logbook_format: ^0.3.0`. The wire
+  and the write path are unchanged. The client's two new refusals
+  (pool-body, not-pool-member) arrive as `WriteRefused`, which the driver
+  already stops on.
+
 ## 0.11.5
 
 - `is_logbook_client: ^0.9.0`, which reads the logbook's answer to a write
