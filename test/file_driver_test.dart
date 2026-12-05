@@ -13,6 +13,16 @@ import 'package:test/test.dart';
 
 final uid = int.parse((Process.runSync('id', ['-u']).stdout as String).trim());
 
+/// The group id of the file at [path], not following a link.
+int groupOf(String path) => int.parse(
+  (Process.runSync('stat', [
+            if (Platform.isMacOS) ...['-f', '%g'] else ...['-c', '%g'],
+            path,
+          ]).stdout
+          as String)
+      .trim(),
+);
+
 void main() {
   late Directory base;
   late Directory root;
@@ -400,14 +410,28 @@ void main() {
       expect(mode('m/n'), '2770');
     });
 
-    for (final mode in ['600', '755', '640']) {
-      test('keeps the permissions of the file it replaces: $mode', () async {
-        final f = File('${root.path}/p')..writeAsStringSync('x');
-        Process.runSync('chmod', [mode, f.path]);
-        await files.write(FileText(RelativePath('p'), 'y'));
-        expect(f.readAsStringSync(), 'y');
-        expect((f.statSync().mode & 0x1FF).toRadixString(8), mode);
-      });
+    // The replacement is the driver's, so the suit reaches it through the
+    // group: the group gets what the owner had, and keeps what it had.
+    for (final (old, replaced) in const [
+      ('600', '660'),
+      ('620', '660'),
+      ('640', '660'),
+      ('660', '660'),
+      ('755', '775'),
+      ('760', '770'),
+      ('764', '774'),
+      ('775', '775'),
+    ]) {
+      test(
+        'gives the group what the owner had: $old becomes $replaced',
+        () async {
+          final f = File('${root.path}/p')..writeAsStringSync('x');
+          Process.runSync('chmod', [old, f.path]);
+          await files.write(FileText(RelativePath('p'), 'y'));
+          expect(f.readAsStringSync(), 'y');
+          expect((f.statSync().mode & 0x1FF).toRadixString(8), replaced);
+        },
+      );
     }
 
     test('drops setuid, setgid and sticky from the file it replaces', () async {
@@ -415,7 +439,47 @@ void main() {
       Process.runSync('chmod', ['7755', f.path]);
       expect((f.statSync().mode & 0xE00).toRadixString(8), isNot('0'));
       await files.write(FileText(RelativePath('s'), 'y'));
-      expect((f.statSync().mode & 0xFFF).toRadixString(8), '755');
+      expect((f.statSync().mode & 0xFFF).toRadixString(8), '775');
+    });
+
+    group('groups', () {
+      // A group this user is in that a file made here does not get by
+      // default, or null when it is in only one.
+      int? otherGroup() {
+        final probe = File('${root.path}/.probe')..writeAsStringSync('');
+        final made = groupOf(probe.path);
+        probe.deleteSync();
+        final mine = (Process.runSync('id', ['-G']).stdout as String)
+            .trim()
+            .split(' ')
+            .map(int.parse);
+        return mine.where((g) => g != made).firstOrNull;
+      }
+
+      test('keeps the group of the file it replaces', () async {
+        final other = otherGroup();
+        if (other == null) return markTestSkipped('in only one group');
+        final f = File('${root.path}/g.txt')..writeAsStringSync('x');
+        Process.runSync('chgrp', ['$other', f.path]);
+        await files.write(FileText(RelativePath('g.txt'), 'y'));
+        expect(f.readAsStringSync(), 'y');
+        expect(groupOf(f.path), other);
+      });
+
+      test('gives a new file and new folders their folder\'s group, '
+          'even with setgid cleared', () async {
+        final other = otherGroup();
+        if (other == null) return markTestSkipped('in only one group');
+        final folder = Directory('${root.path}/g')..createSync();
+        Process.runSync('chgrp', ['$other', folder.path]);
+        // A numeric mode leaves setgid on a Linux folder; g-s clears it.
+        Process.runSync('chmod', ['g-s', folder.path]);
+        await files.write(FileText(RelativePath('g/new.txt'), 'x'));
+        await files.write(FileText(RelativePath('g/h/i.txt'), 'x'));
+        expect(groupOf('${folder.path}/new.txt'), other);
+        expect(groupOf('${folder.path}/h'), other);
+        expect(groupOf('${folder.path}/h/i.txt'), other);
+      });
     });
 
     test(

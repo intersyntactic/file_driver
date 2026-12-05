@@ -60,6 +60,15 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
   /// write access to the folder it is in.
   static const _stagedFileMode = 0x180; // 0600
 
+  /// The permission bits of the file that replaces one with [oldMode]. The
+  /// new file is the driver's, so the suit, which owned the old one, now
+  /// reaches it through its group: the group gets what the owner had, and
+  /// no setuid, setgid or sticky bit, which would make it run as the driver.
+  static int modeReplacing(int oldMode) {
+    final bits = oldMode & 0x1FF; // rwxrwxrwx
+    return bits | ((bits & 0x1C0) >> 3); // owner's rwx onto the group's
+  }
+
   /// Why the driver cannot serve [root] as every read and write needs, or
   /// null when it can: the kernel opens and stats beneath the root, and
   /// refuses a step above it. A system without those calls, a sandbox that
@@ -180,9 +189,8 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
   /// Into a folder that exists, the text goes to a new file beside the old
   /// one, which is then renamed over it, so a reader sees the whole old file
   /// or the whole new one, never a part. The new file takes the old one's
-  /// read, write and execute bits, never setuid, setgid or sticky: the new
-  /// file is the driver's, and a setuid bit would make it run as the driver.
-  /// A file with no old one gets [newFileMode]. A link inside the root is
+  /// group and the bits [modeReplacing] gives. A file with no old one gets
+  /// [newFileMode] and its folder's group. A link inside the root is
   /// written through rather than replaced; a link to nothing, and a file the
   /// driver cannot write, are [NothingRan].
   ///
@@ -232,8 +240,11 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
 
       final missing = folders.sublist(existing);
       if (missing.isNotEmpty) {
-        // Built under a name no one looks for, with the modes it will keep,
-        // so the suit can remove it if the driver dies before publishing.
+        // Built under a name no one looks for, with the modes and group it
+        // will keep, so the suit can remove it if the driver dies before
+        // publishing. The group is the folder's, as setgid would give it,
+        // even where the loop's programs cleared setgid.
+        final group = folder.group;
         final unpublished = NameInFolder.staged();
         folder.makeFolderHere(unpublished, newFolderMode);
         var shown = _join(under, unpublished);
@@ -245,6 +256,7 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
         ));
         var inside = folder.folderHere(unpublished);
         opened.add(inside);
+        inside.setGroup(group);
         inside.setMode(newFolderMode);
         for (final segment in missing.skip(1)) {
           inside.makeFolderHere(segment, newFolderMode);
@@ -257,9 +269,10 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
           ));
           inside = inside.folderHere(segment);
           opened.add(inside);
+          inside.setGroup(group);
           inside.setMode(newFolderMode);
         }
-        await _stage(inside, name, newFileMode, bytes, built, shown);
+        await _stage(inside, name, newFileMode, group, bytes, built, shown);
         folder.publishHere(unpublished, missing.first);
         built.clear();
         return const Ran(Wrote(replaced: false));
@@ -315,7 +328,9 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
         }
       }
 
-      int? mode;
+      // A replaced file's mode and group, or null for a new file, which
+      // takes its folder's group.
+      ({int mode, int group})? replacing;
       if (old case final existing?) {
         final stat = existing.stat();
         switch (stat.kind) {
@@ -324,15 +339,23 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
           case OpenedKind.other:
             throw _Refused('$path is not a regular file');
           case OpenedKind.regularFile:
-            mode = stat.mode & 0x1FF;
+            replacing = (mode: modeReplacing(stat.mode), group: stat.group);
         }
       }
 
       final staged = NameInFolder.staged();
-      await _stage(into, staged, mode ?? newFileMode, bytes, built, intoUnder);
+      await _stage(
+        into,
+        staged,
+        replacing?.mode ?? newFileMode,
+        replacing?.group ?? into.group,
+        bytes,
+        built,
+        intoUnder,
+      );
       into.renameHere(staged, target);
       built.clear();
-      return Ran(Wrote(replaced: mode != null));
+      return Ran(Wrote(replaced: replacing != null));
     } on _Refused catch (e) {
       return _undo(e.why, built);
     } on LeavesTheFolder {
@@ -350,13 +373,14 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
     }
   }
 
-  /// A new file [name] in [into], holding [bytes], with permission bits
-  /// [mode] once they are all there; recorded in [built] as soon as it
-  /// exists. [under] is [into]'s path under the root.
+  /// A new file [name] in [into], holding [bytes], with group [group] and
+  /// permission bits [mode] once they are all there; recorded in [built] as
+  /// soon as it exists. [under] is [into]'s path under the root.
   Future<void> _stage(
     OpenFolder into,
     NameInFolder name,
     int mode,
+    int group,
     Uint8List bytes,
     List<_Built> built,
     String under,
@@ -370,6 +394,8 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
     ));
     try {
       await _writeFileBytes(bytes, file.writeAll);
+      // The group before the mode, since a change of group can clear bits.
+      file.setGroup(group);
       file.setMode(mode);
     } finally {
       file.close();

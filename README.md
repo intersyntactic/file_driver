@@ -11,10 +11,13 @@ suit's root, and records each outcome itself. The design is
 - `write` writes the text as UTF-8, creating the folders it is in, and says
   whether it replaced a file. It writes a new file beside the old one and
   renames it over, so a reader sees the whole old file or the whole new
-  one. The new file keeps the old one's permissions, never setuid, setgid or
-  sticky; a file with no old one is `0660` and a folder it makes is `2770`,
-  whatever the umask, as long as the umask leaves the owner's own bits (any
-  of `0007`, `0022`, `0077`). A relative link inside the root is written
+  one. The new file is the driver's, so the suit reaches it through its
+  group: it keeps the old one's group and permissions, the group also gets
+  what the owner had (`0760` becomes `0770`), and it is never setuid, setgid
+  or sticky. A file or folder it makes takes its folder's group, even where
+  setgid was cleared; a file with no old one is `0660` and a folder it
+  makes is `2770`, whatever the umask, as long as the umask leaves the
+  owner's own bits (any of `0007`, `0022`, `0077`). A relative link inside the root is written
   through and kept, and a write through it is refused if, by the time the
   driver looks, the file the link led to was removed or swapped. A swap
   after that, before the rename, is the same as one after the write: the
