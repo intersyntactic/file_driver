@@ -7,7 +7,8 @@ import 'package:is_content_id/is_content_id.dart';
 import 'package:is_file_driver/is_file_driver.dart';
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart' show Kind;
+import 'package:is_logbook_format/is_logbook_format.dart'
+    show Kind, RefusedKindForUser;
 import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart';
 import 'package:is_shapes/is_shapes.dart';
 import 'package:test/test.dart';
@@ -403,7 +404,7 @@ void main() {
       final served = driver.serve();
       await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
       logbook.refuse = (kind) => kind == fileRequestTakenKind
-          ? const WriteRefused('not in the sender table')
+          ? WriteResult.refused(RefusedKindForUser.forUid(kind, 1001)!)
           : null;
       await grant(suit, writeOf('refused.txt', 'x'));
       await expectLater(served, throwsA(isA<DriverStopped>()));

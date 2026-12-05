@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.5
+
+- `is_logbook_client: ^0.9.0`, which reads the logbook's answer to a write
+  with is_logbook_format's `WriteAnswer`. A refusal line it can't read is
+  now `Unanswered` instead of `WriteRefused`; the driver stops on either,
+  so nothing it does changes.
+
 ## 0.11.4
 
 - Each grant is carried out on an isolate of its own. Every read and write
