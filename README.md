@@ -44,7 +44,8 @@ each grant naming its suit, one at a time, it:
 1. writes `file-request-taken`, extending the grant. If the logbook refuses
    it as not the tip, the airlock answered first, and the grant is left
    alone;
-2. carries the request out under the root;
+2. carries the request out under the root, on an isolate of its own, so a
+   slow disk holds up only that grant and never its watchdog ping;
 3. writes `outcome-of-proposed-action`, extending its `taken`, with the body
    agent_loop matches to its proposal: `{"proposed", "result"}`.
 

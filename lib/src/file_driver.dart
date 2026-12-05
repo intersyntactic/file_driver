@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:checked_json/checked_json.dart';
 import 'package:is_content_id/is_content_id.dart';
@@ -27,6 +28,12 @@ typedef SubscribesToEntries = Stream<Subscribed> Function({
   ObjectId? from,
 });
 
+/// The encoded outcome of [grant], a grant's body, carried out by [files].
+typedef AnswersGrant = Future<Object?> Function(
+  FilesUnderRoot files,
+  JsonObject grant,
+);
+
 /// The driver could not go on, so it stops; its unit's `ExecStopPost=` then
 /// records `stopped`, and the airlock answers what it left.
 final class DriverStopped implements Exception {
@@ -52,6 +59,8 @@ final class FileDriver {
   /// [elapsed] is the time since some fixed moment, from a clock that only
   /// moves forward: a [Stopwatch] started now, by default. The wall clock
   /// can be stepped, which would stop a healthy grant or hide a hung one.
+  /// [answerGrant] carries a grant out: on an isolate of its own by
+  /// default, so a slow disk call can't hold up the watchdog's ping.
   FileDriver({
     required this.suit,
     required this.run,
@@ -59,6 +68,7 @@ final class FileDriver {
     required this._writeEntry,
     required this._subscribe,
     Duration Function()? elapsed,
+    this._answerGrant = answerOnAnotherIsolate,
   }) : _elapsed = elapsed ?? _stopwatchFromNow();
 
   static Duration Function() _stopwatchFromNow() {
@@ -73,6 +83,7 @@ final class FileDriver {
   final WritesEntry _writeEntry;
   final SubscribesToEntries _subscribe;
   final Duration Function() _elapsed;
+  final AnswersGrant _answerGrant;
 
   Duration? _grantStartedAt;
 
@@ -147,7 +158,7 @@ final class FileDriver {
       stderr.writeln('is_file_driver: ${proposed.hex} already answered');
       return;
     }
-    final result = await outcomeOfGrant(files, json);
+    final result = await _answerGrant(files, json);
     switch (await _writeEntry(
       outcomeOfProposedActionKind,
       outcomeBody(proposed, result),
@@ -186,3 +197,12 @@ Future<Object?> outcomeOfGrant(FilesUnderRoot files, JsonObject grant) async {
   }
   return files.answer(decoded.request);
 }
+
+/// [outcomeOfGrant] worked out on an isolate of its own. Every read and
+/// write is a kernel call that holds its isolate until it returns, so here
+/// a slow one holds only that isolate, and the driver's timers, the
+/// watchdog's ping among them, keep running.
+Future<Object?> answerOnAnotherIsolate(
+  FilesUnderRoot files,
+  JsonObject grant,
+) => Isolate.run(() => outcomeOfGrant(files, grant));

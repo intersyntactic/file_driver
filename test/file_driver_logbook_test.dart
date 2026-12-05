@@ -117,6 +117,7 @@ void main() {
     Duration Function()? elapsed,
     Run? runOf,
     WritesEntry? writeEntry,
+    AnswersGrant answerGrant = answerOnAnotherIsolate,
   }) => FileDriver(
     suit: suit,
     run: runOf ?? run,
@@ -124,6 +125,7 @@ void main() {
     writeEntry: writeEntry ?? logbook.write,
     subscribe: logbook.subscribe,
     elapsed: elapsed,
+    answerGrant: answerGrant,
   );
 
   /// Writes a grant as the airlock does, extending a decision of its own.
@@ -421,7 +423,13 @@ void main() {
           writeToFile(bytes);
         },
       );
-      final driver = driverFor(files: files, elapsed: () => elapsed);
+      // The completer can't cross to another isolate, so this write runs
+      // on the test's own.
+      final driver = driverFor(
+        files: files,
+        elapsed: () => elapsed,
+        answerGrant: outcomeOfGrant,
+      );
       const limit = Duration(seconds: 30);
       unawaited(driver.serve());
       await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
@@ -439,6 +447,44 @@ void main() {
       expect(driver.isAlive(limit), isTrue);
     },
   );
+
+  test('a write that holds the disk for a second and a half leaves the '
+      "driver's timers running", () async {
+    final files = FilesUnderRoot(
+      root,
+      // sleep holds the isolate it runs on, as a slow kernel call does.
+      writeFileBytes: (bytes, writeToFile) async {
+        sleep(const Duration(milliseconds: 1500));
+        writeToFile(bytes);
+      },
+    );
+    final driver = driverFor(files: files);
+    unawaited(driver.serve());
+    await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
+
+    // The window's start and end count as ticks, so a timer held for the
+    // whole write shows as one long gap, not as no gaps.
+    final ticks = <Duration>[Duration.zero];
+    final clock = Stopwatch()..start();
+    final timer = Timer.periodic(
+      const Duration(milliseconds: 50),
+      (_) => ticks.add(clock.elapsed),
+    );
+    await grant(suit, writeOf('held.txt', 'x'));
+    await until(() => logbook.of(outcomeOfProposedActionKind).isNotEmpty);
+    timer.cancel();
+    ticks.add(clock.elapsed);
+
+    expect(File('${root.path}/held.txt').readAsStringSync(), 'x');
+    expect(clock.elapsed, greaterThan(const Duration(milliseconds: 1500)));
+    final gaps = [
+      for (var i = 1; i < ticks.length; i++) ticks[i] - ticks[i - 1],
+    ];
+    expect(
+      gaps.fold(Duration.zero, (a, b) => a > b ? a : b),
+      lessThan(const Duration(milliseconds: 500)),
+    );
+  });
 
   test('is not alive once a logbook write on a grant outlasts the limit, '
       'before or after carrying it out', () async {
