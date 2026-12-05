@@ -3,7 +3,7 @@
 intersyntactic's file driver. It takes one suit's file grants from the
 logbook, reads and writes the files the airlock has decided under that
 suit's root, and records each outcome itself. The design is
-[docs/file-grants-through-the-logbook.md](docs/file-grants-through-the-logbook.md).
+[doc/file-grants-through-the-logbook.md](doc/file-grants-through-the-logbook.md).
 
 - `read` returns the file's exact text, line endings and byte order mark
   included. A file that isn't UTF-8 is `NothingRan`, never decoded loosely.
