@@ -36,7 +36,8 @@
 /// its serving entry or its subscription, which a restart would not change.
 /// Taking grants, it exits 1 when it stops serving, and 0 on SIGTERM or
 /// SIGINT. Taking actions, on SIGTERM or SIGINT it lets the action in hand
-/// finish and record its outcome, then exits 0.
+/// finish and record its outcome, then exits 0; if it stops on its own, it
+/// does the same and exits 1.
 library;
 
 import 'dart:async';
@@ -166,21 +167,28 @@ Future<void> _takeAllowedActions(
   );
   // close() waits for the action in hand and its outcome, so a stop during
   // a write lets it finish rather than leave it "may have run"; actions still
-  // waiting their turn answer NothingRan. run() can return before that, so
-  // the exit waits on close(), not on run().
-  final stopped = stop.future.then((_) {
+  // waiting their turn answer NothingRan.
+  Future<void> closeTheLoop() {
     actions.stop();
     return loop.close();
-  });
+  }
+
+  unawaited(stop.future.then((_) => closeTheLoop()));
+  var stoppedOnItsOwn = false;
   try {
     await loop.run();
   } on ServingRefused catch (e) {
     _fail('$e');
   } on ReadRefused catch (e) {
     _fail('the logbook refused its subscription: ${e.why}');
+  } on Object catch (e) {
+    stderr.writeln('is_file_driver service: $e');
+    stoppedOnItsOwn = true;
   }
-  await stopped;
-  exit(0);
+  // Whatever ended run(), the process ends here once nothing is in flight:
+  // 0 when a signal asked it to stop, 1 when it stopped on its own.
+  await closeTheLoop();
+  exit(stop.isCompleted && !stoppedOnItsOwn ? 0 : 1);
 }
 
 /// Tells systemd the driver is alive at half `WATCHDOG_USEC`, while
