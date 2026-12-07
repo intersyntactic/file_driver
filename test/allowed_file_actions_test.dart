@@ -418,6 +418,21 @@ void main() {
     });
   });
 
+  test('LogbookCallsInHand: a subscription cancelled before it delivers '
+      'counts no more, as when close cancels it', () async {
+    var now = Duration.zero;
+    final calls = LogbookCallsInHand(elapsed: () => now);
+    final source = StreamController<Subscribed>();
+    addTearDown(source.close);
+    final sub = calls
+        .timingFirstDelivery(({kinds, from}) => source.stream)()
+        .listen((_) {});
+    now = const Duration(seconds: 10);
+    expect(calls.isAlive(const Duration(seconds: 10)), isFalse);
+    await sub.cancel();
+    expect(calls.isAlive(const Duration(seconds: 10)), isTrue);
+  });
+
   group('the take loop', () {
     late InMemoryLogbook logbook;
     late DriverUnitTakeLoop<AllowedFileAction, Object?> loop;

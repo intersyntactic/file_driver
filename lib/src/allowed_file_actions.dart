@@ -19,7 +19,8 @@ import 'package:is_driver_version_check/is_driver_version_check.dart'
     show TakeBody, TakeNonce;
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
     show FileText;
-import 'package:is_logbook_client/is_logbook_client.dart' show Entry;
+import 'package:is_logbook_client/is_logbook_client.dart'
+    show Entry, Subscribed;
 import 'package:is_logbook_format/is_logbook_format.dart' show Kind;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
@@ -295,28 +296,39 @@ final class LogbookCallsInHand {
     }
   };
 
-  /// [subscribe], each subscription timed until it first delivers, fails
-  /// or ends.
+  /// [subscribe], each subscription timed until it first delivers, fails,
+  /// ends, or is cancelled, as `close` cancels it.
   SubscribesToEntries timingFirstDelivery(SubscribesToEntries subscribe) =>
       ({kinds, from}) {
         final call = Object();
         _since[call] = _elapsed();
-        return subscribe(kinds: kinds, from: from).transform(
-          StreamTransformer.fromHandlers(
-            handleData: (item, sink) {
-              _since.remove(call);
-              sink.add(item);
+        void answered() => _since.remove(call);
+        final source = subscribe(kinds: kinds, from: from);
+        StreamSubscription<Subscribed>? inner;
+        late final StreamController<Subscribed> out;
+        out = StreamController<Subscribed>(
+          onListen: () => inner = source.listen(
+            (item) {
+              answered();
+              out.add(item);
             },
-            handleError: (error, stackTrace, sink) {
-              _since.remove(call);
-              sink.addError(error, stackTrace);
+            onError: (Object error, StackTrace stackTrace) {
+              answered();
+              out.addError(error, stackTrace);
             },
-            handleDone: (sink) {
-              _since.remove(call);
-              sink.close();
+            onDone: () {
+              answered();
+              out.close();
             },
           ),
+          onPause: () => inner?.pause(),
+          onResume: () => inner?.resume(),
+          onCancel: () {
+            answered();
+            return inner?.cancel();
+          },
         );
+        return out.stream;
       };
 
   /// Whether no call has been in hand for [limit] or longer.

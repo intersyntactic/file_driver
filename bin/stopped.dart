@@ -48,6 +48,17 @@ Future<void> main() async {
     return unknown;
   }
 
+  // The service refuses a unit that names both ways, so neither does this.
+  if (env.containsKey('DRIVER_NAME')) {
+    for (final name in [
+      'FILE_DRIVER_LOGBOOK_WRITE_SOCKET',
+      'FILE_DRIVER_LOGBOOK_READ_SOCKET',
+    ]) {
+      if (env.containsKey(name)) {
+        _fail('$name is set with DRIVER_NAME; a unit names one way');
+      }
+    }
+  }
   final (kind, body, socket) = switch (env['DRIVER_NAME']) {
     null => (
       fileDriverStoppedKind,
