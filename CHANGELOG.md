@@ -9,6 +9,10 @@
   `file-driver-suit-N`, or neither starts (exit 78). Unset, today's grant
   path runs unchanged. The logbook refuses a driver's take until its step
   B part 3, so the new way isn't yet run end to end.
+- In that mode the watchdog times each logbook write until it is answered
+  and each subscription until it first delivers, as well as the file
+  action in hand. On SIGTERM the action in hand finishes; actions still
+  waiting their turn answer `NothingRan`.
 - `is_file_request_vocabulary: ^0.5.0` and `is_outcome_vocabulary: ^0.2.0`;
   an outcome's JSON is unchanged.
 - New dependencies: is_airlock_api ^0.34.0, is_driver_unit_take_loop

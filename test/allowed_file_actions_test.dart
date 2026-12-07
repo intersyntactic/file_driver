@@ -15,6 +15,7 @@ import 'package:is_file_driver/is_file_driver.dart'
         AllowedFileWrite,
         FileTakeEntries,
         FilesUnderRoot,
+        LogbookCallsInHand,
         OneFileActionAtATime,
         carryOutAllowed;
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
@@ -344,6 +345,76 @@ void main() {
       finish.complete();
       await done;
       expect(queue.isAlive(limit), isTrue);
+    });
+  });
+
+  group('OneFileActionAtATime.stop', () {
+    test('the action in hand finishes; one still waiting answers NothingRan, '
+        'and is never carried out', () async {
+      final action = AllowedFileAction.read(
+        decisionEntry(decided(Program.write, FileText(pathA, 'x')).body),
+        driver,
+      )!;
+      final finish = Completer<void>();
+      var carriedOut = 0;
+      final queue = OneFileActionAtATime(
+        files,
+        carryOut: (_, _) async {
+          carriedOut++;
+          await finish.future;
+          return const Ran(null);
+        },
+      );
+      final inHand = queue.perform(action);
+      final waiting = queue.perform(action);
+      await pumpEventQueue();
+      queue.stop();
+      finish.complete();
+      expect(await inHand, isA<Ran<Object?>>());
+      expect(
+        await waiting,
+        isA<NothingRan>().having((n) => n.why, 'why', contains('stopped')),
+      );
+      expect(carriedOut, 1);
+    });
+  });
+
+  group('LogbookCallsInHand', () {
+    const limit = Duration(seconds: 10);
+
+    test('a write the logbook never answers stops the driver being alive, '
+        'and an answered one counts no more', () async {
+      var now = Duration.zero;
+      final calls = LogbookCallsInHand(elapsed: () => now);
+      final answer = Completer<WriteResult>();
+      final write = calls.timing((kind, body, {previous}) => answer.future);
+      final pending = write(Kind.take, const []);
+      now = const Duration(seconds: 9);
+      expect(calls.isAlive(limit), isTrue);
+      now = const Duration(seconds: 10);
+      expect(calls.isAlive(limit), isFalse);
+      answer.complete(Written(objectOf('w')));
+      await pending;
+      expect(calls.isAlive(limit), isTrue);
+    });
+
+    test('a subscription that never delivers stops the driver being alive, '
+        'until its first delivery', () async {
+      var now = Duration.zero;
+      final calls = LogbookCallsInHand(elapsed: () => now);
+      final source = StreamController<Subscribed>();
+      final subscribe = calls.timingFirstDelivery(
+        ({kinds, from}) => source.stream,
+      );
+      final seen = <Subscribed>[];
+      final sub = subscribe().listen(seen.add);
+      addTearDown(sub.cancel);
+      now = const Duration(seconds: 10);
+      expect(calls.isAlive(limit), isFalse);
+      source.add(const CaughtUp(null));
+      await pumpEventQueue();
+      expect(seen, hasLength(1));
+      expect(calls.isAlive(limit), isTrue);
     });
   });
 

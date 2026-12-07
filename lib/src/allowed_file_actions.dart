@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 
@@ -232,15 +233,25 @@ final class OneFileActionAtATime {
 
   Future<void> _last = Future.value();
   Duration? _startedAt;
+  var _stopped = false;
 
-  /// [action] carried out once every action handed over before it is done.
+  /// [action] carried out once every action handed over before it is done;
+  /// [NothingRan] when [stop] was called before its turn came.
   Future<Outcome<Object?>> perform(AllowedFileAction action) {
     final result = _last.then((_) => _runNow(action));
     _last = result.then((_) {}, onError: (Object _) {});
     return result;
   }
 
+  /// Starts nothing more: the action in hand finishes, and each one still
+  /// waiting its turn is answered [NothingRan], which is true of it. Called
+  /// as the process stops, so a queue of writes doesn't outlast the stop.
+  void stop() => _stopped = true;
+
   Future<Outcome<Object?>> _runNow(AllowedFileAction action) async {
+    if (_stopped) {
+      return const NothingRan('the driver process stopped before it began');
+    }
     _startedAt = _elapsed();
     try {
       return await _carryOut(files, action);
@@ -256,4 +267,59 @@ final class OneFileActionAtATime {
     final since = _startedAt;
     return since == null || _elapsed() - since < limit;
   }
+}
+
+/// Times the take loop's logbook calls for the watchdog: each write until
+/// the logbook answers it, and each subscription until it first delivers
+/// (its backlog ends with `CaughtUp`, so a live logbook always delivers).
+/// A logbook that takes a call and never answers then lets systemd stop the
+/// driver, as the grant path's own timing does.
+final class LogbookCallsInHand {
+  /// [elapsed] as [OneFileActionAtATime] takes it.
+  LogbookCallsInHand({Duration Function()? elapsed})
+    : _elapsed = elapsed ?? OneFileActionAtATime._stopwatchFromNow();
+
+  final Duration Function() _elapsed;
+
+  /// When each call in hand began.
+  final _since = <Object, Duration>{};
+
+  /// [write], timed until it answers.
+  WritesEntry timing(WritesEntry write) => (kind, body, {previous}) async {
+    final call = Object();
+    _since[call] = _elapsed();
+    try {
+      return await write(kind, body, previous: previous);
+    } finally {
+      _since.remove(call);
+    }
+  };
+
+  /// [subscribe], each subscription timed until it first delivers, fails
+  /// or ends.
+  SubscribesToEntries timingFirstDelivery(SubscribesToEntries subscribe) =>
+      ({kinds, from}) {
+        final call = Object();
+        _since[call] = _elapsed();
+        return subscribe(kinds: kinds, from: from).transform(
+          StreamTransformer.fromHandlers(
+            handleData: (item, sink) {
+              _since.remove(call);
+              sink.add(item);
+            },
+            handleError: (error, stackTrace, sink) {
+              _since.remove(call);
+              sink.addError(error, stackTrace);
+            },
+            handleDone: (sink) {
+              _since.remove(call);
+              sink.close();
+            },
+          ),
+        );
+      };
+
+  /// Whether no call has been in hand for [limit] or longer.
+  bool isAlive(Duration limit) =>
+      _since.values.every((since) => _elapsed() - since < limit);
 }

@@ -142,13 +142,17 @@ Future<void> _takeAllowedActions(
   final user =
       UserId.parse(number) ?? _fail('runs as uid $number, which names no one');
   final actions = OneFileActionAtATime(files);
+  final calls = LogbookCallsInHand();
   final loop = DriverUnitTakeLoop(
     entries: FileTakeEntries(driver: driver, run: run, user: user),
-    subscribe: reader.subscribe,
-    write: writer.write,
+    subscribe: calls.timingFirstDelivery(reader.subscribe),
+    write: calls.timing(writer.write),
     perform: actions.perform,
   );
-  _pingTheWatchdog(env, actions.isAlive);
+  _pingTheWatchdog(
+    env,
+    (limit) => actions.isAlive(limit) && calls.isAlive(limit),
+  );
   final stop = Completer<void>();
   for (final signal in [ProcessSignal.sigterm, ProcessSignal.sigint]) {
     signal.watch().listen((_) {
@@ -161,9 +165,13 @@ Future<void> _takeAllowedActions(
     'as uid $number, run ${run.id}',
   );
   // close() waits for the action in hand and its outcome, so a stop during
-  // a write lets it finish rather than leave it "may have run". run() can
-  // return before that, so the exit waits on close(), not on run().
-  final stopped = stop.future.then((_) => loop.close());
+  // a write lets it finish rather than leave it "may have run"; actions still
+  // waiting their turn answer NothingRan. run() can return before that, so
+  // the exit waits on close(), not on run().
+  final stopped = stop.future.then((_) {
+    actions.stop();
+    return loop.close();
+  });
   try {
     await loop.run();
   } on ServingRefused catch (e) {
@@ -212,9 +220,22 @@ String? _systemdNotify() => [
   '/bin/systemd-notify',
 ].where((path) => File(path).existsSync()).firstOrNull;
 
-int _ownUid() =>
-    int.tryParse(Process.runSync('id', ['-u']).stdout.toString().trim()) ??
-    _fail('id -u gave no uid');
+/// This process's uid, from `id` in `/usr/bin` or `/bin`, never from the
+/// PATH: every take names it.
+int _ownUid() {
+  final id =
+      [
+        '/usr/bin/id',
+        '/bin/id',
+      ].where((p) => File(p).existsSync()).firstOrNull ??
+      _fail('no id in /usr/bin or /bin');
+  try {
+    return int.tryParse(Process.runSync(id, ['-u']).stdout.toString().trim()) ??
+        _fail('id -u gave no uid');
+  } on ProcessException catch (e) {
+    _fail('id -u: $e');
+  }
+}
 
 String _setting(Map<String, String> env, String name) =>
     env[name] ?? _fail('$name is not set');
