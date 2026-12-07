@@ -173,18 +173,18 @@ packages:
     dependency: "direct main"
     description:
       name: is_logbook_client
-      sha256: a31d0fe7f4700961e9b4db0b9a0f02dfda4ca1b6ba91cb88b5ad0faaf7e41a83
+      sha256: "517a64808b6a6727589c73b960d55332302fe3e67e2e81493297bbc6ff82465f"
       url: "https://pub.dev"
     source: hosted
-    version: "0.10.0"
+    version: "0.11.0"
   is_logbook_format:
     dependency: "direct main"
     description:
       name: is_logbook_format
-      sha256: ed6160983861d786997219eddf657ace94427b28212fd31ec2fe1604efdf1a86
+      sha256: "02607f5d9a48d95d6e65555f885437f7915b881ca323ddb086d47c1a296b7565"
       url: "https://pub.dev"
     source: hosted
-    version: "0.3.0"
+    version: "0.5.0"
   is_outcome_vocabulary:
     dependency: "direct main"
     description:

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.7
+
+- `is_logbook_client: ^0.11.0` and `is_logbook_format: ^0.5.0`, the driver
+  vocabulary rename. The wire and the write path are unchanged. The
+  format's renamed and new refusals arrive as `WriteRefused`, which the
+  driver already stops on. Under is_logbook 0.10.0's `extends:` rules the
+  driver needs no sender-table line: `taken` and the outcome extend a
+  decision's chain, and `serving` and `stopped` are roots no line names.
+
 ## 0.11.6
 
 - `is_logbook_client: ^0.10.0` and `is_logbook_format: ^0.3.0`. The wire
