@@ -190,10 +190,7 @@ Future<Object?> outcomeOfGrant(FilesUnderRoot files, JsonObject grant) async {
   try {
     decoded = FileRequestGranted.fromJson(grant);
   } on FormatException catch (e) {
-    return encodeOutcome<Never>(
-      NothingRan('not a grant: ${e.message}'),
-      (output) => output,
-    );
+    return NothingRan('not a grant: ${e.message}').toJson((output) => output);
   }
   return files.answer(decoded.request);
 }

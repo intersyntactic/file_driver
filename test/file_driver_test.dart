@@ -759,9 +759,9 @@ void main() {
         ),
         ('"not an object"', null),
       ]) {
-        final outcome = decodeOutcome<Never>(
+        final outcome = Outcome<Never>.fromJson(
           jsonDecode(await raw(request)),
-          (_, field) => throw FormatException(field),
+          (_) => throw const FormatException('output'),
         );
         final why = nothingRan(outcome);
         expect(why, startsWith('not a grant'));
