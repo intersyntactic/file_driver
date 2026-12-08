@@ -5,7 +5,7 @@
 - The release after the dispatch cutover: checked_json ^0.6.0 and the
   packages that moved with it (is_shapes ^0.8.0, is_outcome_vocabulary
   ^0.3.0, is_file_request_vocabulary ^0.6.0, is_logbook_client ^0.12.0,
-  is_airlock_api ^0.35.0, is_driver_unit_take_loop ^0.3.0).
+  is_airlock_api ^0.36.0, is_driver_unit_take_loop ^0.3.0).
 - A grant that can't be read answers `NothingRan` naming the path of what
   was wrong. An unknown key is refused by the object holding it, with a
   count, never by the key itself.
