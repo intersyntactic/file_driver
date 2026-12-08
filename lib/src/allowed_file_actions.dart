@@ -25,6 +25,7 @@ import 'package:is_logbook_format/is_logbook_format.dart' show Kind;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
 import 'package:is_shapes/is_shapes.dart' show EntryId;
+import 'package:checked_json/checked_json.dart' show JsonValue;
 import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart'
     show UserId;
 
@@ -98,7 +99,7 @@ final class AllowedFileWrite extends AllowedFileAction {
 /// An outcome's output is carried as the JSON its program's codec writes
 /// ([carryOutAllowed]), so one entry type serves all three actions.
 final class FileTakeEntries
-    implements ReadsAndWritesTakeEntries<AllowedFileAction, Object?> {
+    implements ReadsAndWritesTakeEntries<AllowedFileAction, JsonValue> {
   FileTakeEntries({
     required this.driver,
     required UnitRun run,
@@ -152,23 +153,24 @@ final class FileTakeEntries
   }
 
   @override
-  EntryToWrite outcome(AllowedFileAction action, Outcome<Object?> outcome) => (
-    kind: Kind.outcomeOfProposedAction,
-    body: utf8.encode(
-      jsonEncode(
-        outcomeOfProposedActionToJson(
-          action.proposed,
-          outcome.toJson((output) => output),
+  EntryToWrite outcome(AllowedFileAction action, Outcome<JsonValue> outcome) =>
+      (
+        kind: Kind.outcomeOfProposedAction,
+        body: utf8.encode(
+          jsonEncode(
+            outcomeOfProposedActionToJson(
+              action.proposed,
+              outcome.toJson((output) => output.toJson()),
+            ),
+          ),
         ),
-      ),
-    ),
-  );
+      );
 }
 
 /// [action] carried out by [files], its output turned into the JSON its
 /// program's codec writes (`Program.read`, `readBytes`, `write` in
 /// is_airlock_api), which the outcome entry holds.
-Future<Outcome<Object?>> carryOutAllowed(
+Future<Outcome<JsonValue>> carryOutAllowed(
   FilesUnderRoot files,
   AllowedFileAction action,
 ) async => switch (action) {
@@ -186,12 +188,12 @@ Future<Outcome<Object?>> carryOutAllowed(
   ),
 };
 
-Outcome<Object?> _outputAsJson<O>(
+Outcome<JsonValue> _outputAsJson<O extends Object>(
   Outcome<O> outcome,
-  Object? Function(O output) toJson,
+  JsonValue Function(O output) toJson,
 ) => switch (outcome) {
   Ran(:final output) => Ran(toJson(output)),
-  NothingRan() => outcome,
+  NothingRan(:final why) => NothingRan(why),
   StoppedPartway(:final why, :final done) => StoppedPartway(
     why: why,
     done: done == null ? null : toJson(done),
@@ -200,7 +202,7 @@ Outcome<Object?> _outputAsJson<O>(
 
 /// [carryOutAllowed] worked out on an isolate of its own, so a slow kernel
 /// call holds only that isolate, and the watchdog's ping keeps running.
-Future<Outcome<Object?>> carryOutOnAnotherIsolate(
+Future<Outcome<JsonValue>> carryOutOnAnotherIsolate(
   FilesUnderRoot files,
   AllowedFileAction action,
 ) => Isolate.run(() => carryOutAllowed(files, action));
@@ -226,7 +228,7 @@ final class OneFileActionAtATime {
 
   final FilesUnderRoot files;
   final Duration Function() _elapsed;
-  final Future<Outcome<Object?>> Function(
+  final Future<Outcome<JsonValue>> Function(
     FilesUnderRoot files,
     AllowedFileAction action,
   )
@@ -238,7 +240,7 @@ final class OneFileActionAtATime {
 
   /// [action] carried out once every action handed over before it is done;
   /// [NothingRan] when [stop] was called before its turn came.
-  Future<Outcome<Object?>> perform(AllowedFileAction action) {
+  Future<Outcome<JsonValue>> perform(AllowedFileAction action) {
     final result = _last.then((_) => _runNow(action));
     _last = result.then((_) {}, onError: (Object _) {});
     return result;
@@ -249,7 +251,7 @@ final class OneFileActionAtATime {
   /// as the process stops, so a queue of writes doesn't outlast the stop.
   void stop() => _stopped = true;
 
-  Future<Outcome<Object?>> _runNow(AllowedFileAction action) async {
+  Future<Outcome<JsonValue>> _runNow(AllowedFileAction action) async {
     if (_stopped) {
       return const NothingRan('the driver process stopped before it began');
     }

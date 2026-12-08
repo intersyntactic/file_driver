@@ -252,7 +252,7 @@ void main() {
   });
 
   test('a grant for its suit with a key it doesn\'t know is still answered, '
-      'NothingRan naming the key', () async {
+      'NothingRan naming the object that holds it, never the key', () async {
     unawaited(driverFor().serve());
     await until(() => logbook.of(fileDriverServingKind).isNotEmpty);
     final proposed = nextProposal();
@@ -275,7 +275,9 @@ void main() {
       'proposed': proposed.hex,
       'result': {
         'kind': 'nothingRan',
-        'why': 'not a grant: `added-later` is not a field this decoder reads',
+        'why':
+            'not a grant: the value is not limited to the fields its decoder '
+            'reads (1 more)',
       },
     });
     expect(File('${root.path}/extra.txt').existsSync(), isFalse);

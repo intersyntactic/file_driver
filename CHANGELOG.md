@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.13.0
+
+- The release after the dispatch cutover: checked_json ^0.6.0 and the
+  packages that moved with it (is_shapes ^0.8.0, is_outcome_vocabulary
+  ^0.3.0, is_file_request_vocabulary ^0.6.0, is_logbook_client ^0.12.0,
+  is_airlock_api ^0.37.0, is_driver_unit_take_loop ^0.3.0), locked to the
+  checked_json 0.6 window's list (is_logbook_format 0.5.2,
+  is_web_request_vocabulary 0.7.0).
+- `is_logbook_format: ^0.5.2`: a take sender must know 0.5.2's final
+  refusals (`take-body`, `take-user-not-sender`,
+  `driver-version-expected-body`), or it retries them forever.
+- is_airlock_api 0.37.0's refusals of a decision name its path and what
+  was wanted, never the input.
+- A grant that can't be read answers `NothingRan` naming the path of what
+  was wrong. An unknown key is refused by the object holding it, with a
+  count, never by the key itself.
+- An outcome's output is non-null: the take path carries its output as a
+  `JsonValue`. A `StoppedPartway` whose `done` is unknown is written with
+  no `done` key.
+
 ## 0.12.1
 
 - Locked to the dispatch cutover's list: is_driver_unit_take_loop 0.2.1,

@@ -729,48 +729,49 @@ void main() {
     });
 
     test('refuses what is not a file request, and does nothing', () async {
-      // Each with the field its refusal names, where it names one.
+      // Each with the path its refusal names, where it names one. An unknown
+      // key is refused by the object holding it, never by the key itself.
       for (final (request, field) in const [
-        ('{"kind":"delete","path":"a"}', '`kind`'),
-        ('{"kind":"write","path":"a"}', '`file`'),
-        ('{"kind":"read","path":3}', '`path`'),
-        ('{"kind":"read","path":"a","extra":1}', '`extra`'),
-        ('{"kind":"read","path":"./a"}', '`path`'),
+        ('{"kind":"delete","path":"a"}', '`request.kind`'),
+        ('{"kind":"write","path":"a"}', '`request.file`'),
+        ('{"kind":"read","path":3}', '`request.path`'),
+        ('{"kind":"read","path":"a","extra":1}', '`request` is not limited'),
+        ('{"kind":"read","path":"./a"}', '`request.path`'),
         (
           '{"kind":"write","file":{"path":"gone/../a","text":"x"}}',
-          '`file.path`',
+          '`request.file.path`',
         ),
-        ('{"kind":"write","file":{"path":"/a","text":"x"}}', '`file.path`'),
+        (
+          '{"kind":"write","file":{"path":"/a","text":"x"}}',
+          '`request.file.path`',
+        ),
         // What would not reach the disk as written: the file system cuts a
         // name at NUL, and Dart's UTF-8 encoder turns a lone surrogate, in a
         // name or in text, into U+FFFD. A NUL in text is stored as written.
-        (r'{"kind":"read","path":"a\u0000b"}', '`path`'),
+        (r'{"kind":"read","path":"a\u0000b"}', '`request.path`'),
         (
           r'{"kind":"write","file":{"path":"a\uD800","text":"x"}}',
-          '`file.path`',
+          '`request.file.path`',
         ),
         (
           r'{"kind":"write","file":{"path":"a","text":"x\uDC00"}}',
-          '`file.text`',
+          '`request.file.text`',
         ),
         (
           r'{"kind":"write","file":{"path":"a","text":"\uD800x"}}',
-          '`file.text`',
+          '`request.file.text`',
         ),
         ('"not an object"', null),
       ]) {
         final outcome = Outcome<Never>.fromJson(
-          jsonDecode(await raw(request)),
+          JsonValue.parse(jsonDecode(await raw(request))),
           (_) => throw const FormatException('output'),
         );
         final why = nothingRan(outcome);
         expect(why, startsWith('not a grant'));
+        expect(why, isNot(contains('extra')), reason: request);
         if (field != null) {
-          expect(
-            why,
-            contains('`request.${field.substring(1)}'),
-            reason: request,
-          );
+          expect(why, contains(field), reason: request);
         }
       }
       expect(root.listSync(), isEmpty);

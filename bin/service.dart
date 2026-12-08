@@ -43,8 +43,8 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:is_airlock_api/is_airlock_api.dart'
-    show DriverName, UnitRun, fileDriverOf;
+import 'package:is_airlock_api/is_airlock_api.dart' show UnitRun, fileDriverOf;
+import 'package:is_logbook_format/is_logbook_format.dart' show DriverName;
 import 'package:is_airlock_api/is_airlock_api.dart' as airlock show FileDriver;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_file_driver/is_file_driver.dart';
