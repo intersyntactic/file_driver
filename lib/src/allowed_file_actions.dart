@@ -190,13 +190,13 @@ Future<Outcome<JsonValue>> carryOutAllowed(
 
 Outcome<JsonValue> _outputAsJson<O extends Object>(
   Outcome<O> outcome,
-  Object? Function(O output) toJson,
+  JsonValue Function(O output) toJson,
 ) => switch (outcome) {
-  Ran(:final output) => Ran(JsonValue.parse(toJson(output))),
+  Ran(:final output) => Ran(toJson(output)),
   NothingRan(:final why) => NothingRan(why),
   StoppedPartway(:final why, :final done) => StoppedPartway(
     why: why,
-    done: done == null ? null : JsonValue.parse(toJson(done)),
+    done: done == null ? null : toJson(done),
   ),
 };
 

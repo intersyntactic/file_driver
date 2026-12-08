@@ -21,7 +21,7 @@ import 'package:is_file_driver/is_file_driver.dart'
         OneFileActionAtATime,
         carryOutAllowed;
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
-    show FileText;
+    show FileText, Wrote;
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_format/is_logbook_format.dart' show Kind;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
@@ -267,6 +267,31 @@ void main() {
           utf8.decode(ours.body),
           jsonEncode(
             outcomeOfProposedActionToJson(action.proposed, await airlockJson()),
+          ),
+        );
+      }
+    });
+
+    test('a write that stopped partway holds what the airlock\'s codec writes, '
+        'with done known and unknown', () {
+      final action = AllowedFileAction.read(
+        decisionEntry(decided(Program.write, FileText(pathA, 'x')).body),
+        driver,
+      )!;
+      for (final done in const [Wrote(replaced: true), null]) {
+        final ours = entries.outcome(
+          action,
+          StoppedPartway(why: 'stopped', done: done?.toJson()),
+        );
+        expect(
+          utf8.decode(ours.body),
+          jsonEncode(
+            outcomeOfProposedActionToJson(
+              action.proposed,
+              Program.write.outcomeToJson(
+                StoppedPartway(why: 'stopped', done: done),
+              ),
+            ),
           ),
         );
       }

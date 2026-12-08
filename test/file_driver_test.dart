@@ -769,6 +769,7 @@ void main() {
         );
         final why = nothingRan(outcome);
         expect(why, startsWith('not a grant'));
+        expect(why, isNot(contains('extra')), reason: request);
         if (field != null) {
           expect(why, contains(field), reason: request);
         }
