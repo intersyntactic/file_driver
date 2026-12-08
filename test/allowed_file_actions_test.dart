@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:checked_json/checked_json.dart' show JsonValue;
 import 'package:is_airlock_api/is_airlock_api.dart';
+import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_driver_version_check/is_driver_version_check.dart'
     show TakeBody, TakeNonce;
@@ -27,6 +29,7 @@ import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart' show Suit;
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
 import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart'
     show UserId;
+import 'package:is_shapes/is_shapes.dart' show EntryId, TrajectoryId;
 import 'package:test/test.dart';
 
 import 'in_memory_logbook.dart';
@@ -46,7 +49,7 @@ final pathA = RelativePath('a');
 /// as the airlock makes it, on a trajectory of [on] (suit-1 by default): a
 /// read or write is allowed, or denied when [deny]. `proposed` is the
 /// proposal's entry id; [seed] makes proposals of one input differ.
-({Uint8List body, EntryId proposed}) decided<I, O>(
+({Uint8List body, EntryId proposed}) decided<I, O extends Object>(
   Program<I, O> program,
   I input, {
   Suit? on,
@@ -288,7 +291,7 @@ void main() {
             final mine = n++;
             started.add(mine);
             await finish[mine].future;
-            return Ran(mine);
+            return Ran(JsonValue.parse(mine));
           },
         );
         final first = queue.perform(action);
@@ -298,14 +301,14 @@ void main() {
         finish[0].complete();
         expect(
           await first,
-          isA<Ran<Object?>>().having((r) => r.output, 'output', 0),
+          isA<Ran<JsonValue>>().having((r) => r.output.toJson(), 'output', 0),
         );
         await pumpEventQueue();
         expect(started, [0, 1]);
         finish[1].complete();
         expect(
           await second,
-          isA<Ran<Object?>>().having((r) => r.output, 'output', 1),
+          isA<Ran<JsonValue>>().having((r) => r.output.toJson(), 'output', 1),
         );
       },
     );
@@ -314,13 +317,14 @@ void main() {
       var n = 0;
       final queue = OneFileActionAtATime(
         files,
-        carryOut: (_, _) async =>
-            n++ == 0 ? throw const FileSystemException('boom') : const Ran(1),
+        carryOut: (_, _) async => n++ == 0
+            ? throw const FileSystemException('boom')
+            : Ran(JsonValue.parse(1)),
       );
       final first = queue.perform(action);
       final second = queue.perform(action);
       await expectLater(first, throwsA(isA<FileSystemException>()));
-      expect(await second, isA<Ran<Object?>>());
+      expect(await second, isA<Ran<JsonValue>>());
     });
 
     test('is alive unless the action in hand has taken the limit', () async {
@@ -331,7 +335,7 @@ void main() {
         elapsed: () => now,
         carryOut: (_, _) async {
           await finish.future;
-          return const Ran(null);
+          return Ran(JsonValue.parse(null));
         },
       );
       const limit = Duration(seconds: 10);
@@ -362,7 +366,7 @@ void main() {
         carryOut: (_, _) async {
           carriedOut++;
           await finish.future;
-          return const Ran(null);
+          return Ran(JsonValue.parse(null));
         },
       );
       final inHand = queue.perform(action);
@@ -370,7 +374,7 @@ void main() {
       await pumpEventQueue();
       queue.stop();
       finish.complete();
-      expect(await inHand, isA<Ran<Object?>>());
+      expect(await inHand, isA<Ran<JsonValue>>());
       expect(
         await waiting,
         isA<NothingRan>().having((n) => n.why, 'why', contains('stopped')),
@@ -435,7 +439,7 @@ void main() {
 
   group('the take loop', () {
     late InMemoryLogbook logbook;
-    late DriverUnitTakeLoop<AllowedFileAction, Object?> loop;
+    late DriverUnitTakeLoop<AllowedFileAction, JsonValue> loop;
     final problems = <TakeLoopProblem>[];
 
     setUp(() {

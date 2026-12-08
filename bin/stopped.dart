@@ -18,14 +18,14 @@ library;
 import 'dart:io';
 
 import 'package:is_airlock_api/is_airlock_api.dart'
-    show DriverName, DriverProcessStopped, UnitRun, fileDriverOf;
+    show DriverProcessStopped, UnitRun, fileDriverOf;
 import 'package:is_airlock_api/is_airlock_api.dart'
     as airlock
     show ServiceResult;
 import 'package:is_file_driver/is_file_driver.dart';
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart' show Kind;
+import 'package:is_logbook_format/is_logbook_format.dart' show DriverName, Kind;
 import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart';
 
 Future<void> main() async {
