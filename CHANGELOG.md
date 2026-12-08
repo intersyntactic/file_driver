@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.1
+
+- Locked to the dispatch cutover's list: is_driver_unit_take_loop 0.2.1,
+  is_model_vocabulary 0.6.0, is_web_address_vocabulary 0.2.0. No range
+  and no code of file_driver's changes. Take loop 0.2.1 sends a take or an
+  outcome again after a wait when the logbook refuses it as
+  `taking-driver-process-alive`, rather than giving up, and its waits
+  between retries no longer accumulate listeners.
+
 ## 0.12.0
 
 - With `DRIVER_NAME` set, the unit takes the file actions the airlock
