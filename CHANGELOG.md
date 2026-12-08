@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.12.0
+
+- With `DRIVER_NAME` set, the unit takes the file actions the airlock
+  allows its suit's file driver through is_driver_unit_take_loop
+  (`FileTakeEntries`, `OneFileActionAtATime`), and `stopped` writes
+  `driver-process-stopped`. `DRIVER_NAME` must be the suit's own
+  `file-driver-suit-N`, or neither starts (exit 78). Unset, today's grant
+  path runs unchanged. The logbook refuses a driver's take until its step
+  B part 3, so the new way isn't yet run end to end.
+- In that mode the watchdog times each logbook write until it is answered
+  and each subscription until it first delivers, as well as the file
+  action in hand. On SIGTERM the action in hand finishes; actions still
+  waiting their turn answer `NothingRan`.
+- `is_file_request_vocabulary: ^0.5.0` and `is_outcome_vocabulary: ^0.2.0`;
+  an outcome's JSON is unchanged.
+- New dependencies: is_airlock_api ^0.34.0, is_driver_unit_take_loop
+  ^0.2.0, is_driver_version_check ^0.4.0, is_unix_socket_user_check ^0.2.1.
+
 ## 0.11.7
 
 - `is_logbook_client: ^0.11.0` and `is_logbook_format: ^0.5.0`, the driver

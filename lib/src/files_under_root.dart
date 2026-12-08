@@ -106,18 +106,15 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
   /// holds.
   Future<Object?> answer(FileRequest request) async {
     return switch (request) {
-      ReadFileRequest(:final path) => encodeOutcome(
-        await read(path),
-        (result) => result.toJson(),
-      ),
-      ReadFileBytesRequest(:final path) => encodeOutcome(
-        await readBytes(path),
-        (result) => result.toJson(),
-      ),
-      WriteFileRequest(:final file) => encodeOutcome(
-        await write(file),
-        (wrote) => wrote.toJson(),
-      ),
+      ReadFileRequest(:final path) => (await read(
+        path,
+      )).toJson((result) => result.toJson()),
+      ReadFileBytesRequest(:final path) => (await readBytes(
+        path,
+      )).toJson((result) => result.toJson()),
+      WriteFileRequest(:final file) => (await write(
+        file,
+      )).toJson((wrote) => wrote.toJson()),
     };
   }
 

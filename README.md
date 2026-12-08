@@ -55,6 +55,33 @@ unit stops, `ExecStopPost=` runs `stopped`, which writes
 airlock then answers whatever the run left: `NothingRan` for a grant it
 never took, `StoppedPartway` for one it took.
 
+## From the cutover: taking allowed actions
+
+With `DRIVER_NAME` set, the unit serves the suit's file driver
+(`file-driver-suit-N`) through is_driver_unit_take_loop instead, and the
+grant kinds above go unused. `DRIVER_NAME` must name the suit's own file
+driver, or neither the service nor `stopped` starts, so a unit never takes
+another suit's actions with this suit's files. The run:
+
+1. writes `driver-process-serving` naming the driver and its run, then reads
+   the airlock's decisions, takes and outcomes;
+2. for each allow to its driver (a read, a read of bytes, or a write), writes
+   a `take` naming its user and a nonce made when the process started, and
+   carries out exactly what the decision holds, one action at a time, each
+   on an isolate of its own;
+3. writes `outcome-of-proposed-action` after its take, in the bytes the
+   airlock's own codec writes, retried until the logbook answers.
+
+A take an earlier run of the unit left without an outcome is finished: a
+read is read again, a write is recorded as `StoppedPartway` with nothing
+known done, and never written again. On SIGTERM the action in hand finishes
+and its outcome is written before the process exits. `stopped` writes
+`driver-process-stopped`.
+
+The logbook accepts a driver's take onto a decision only from is_logbook
+step B part 3. Until then a take is refused as not the owner, so this mode
+can be tested but not run end to end.
+
 ## What contains it
 
 It runs as a user of its own per suit, `file-driver-suit-N`, in the suit's
@@ -110,7 +137,9 @@ as `file-driver-suit-N`, with:
 - `FILE_DRIVER_SUIT`: `suit-N`;
 - `FILE_DRIVER_ROOT`: the suit's root, `/srv/<root>/suit-N`;
 - `FILE_DRIVER_LOGBOOK_WRITE_SOCKET` and `FILE_DRIVER_LOGBOOK_READ_SOCKET`:
-  the logbook's sockets;
+  the logbook's sockets; or, from the cutover, `DRIVER_NAME`
+  (`file-driver-suit-N`) with `LOGBOOK_WRITE_SOCKET` and
+  `LOGBOOK_READ_SOCKET` instead, never both;
 - `FILE_DRIVER_MAX_BYTES`: optional, the cap above;
 - `UMask=0007` on the program units: the driver and the loop's programs are
   different users in the suit's group, so what one makes must stay readable
