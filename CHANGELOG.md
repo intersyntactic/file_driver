@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.2
+
+- is_logbook_format ^0.5.2, and locked to 0.5.2. The dispatch cutover's
+  is_logbook 0.12.0 sends 0.5.2's final refusals (`take-body`,
+  `take-user-not-sender`, `driver-version-expected-body`); a take loop
+  reading them with 0.5.0 sends the take again forever. Nothing else in
+  the lock and no code of file_driver's changes.
+
 ## 0.12.1
 
 - Locked to the dispatch cutover's list: is_driver_unit_take_loop 0.2.1,
