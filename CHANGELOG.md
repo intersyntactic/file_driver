@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.1
+
+- Locked to the checked_json 0.6 window's frozen list (r2):
+  is_airlock_api ^0.38.0 and is_driver_version_check ^0.5.0, locking
+  is_content_id 0.2.1, is_conversation_vocabulary 0.9.0 and
+  is_driver_unit_take_loop 0.3.1 with them. No code of file_driver's
+  changes; the two names it takes from is_driver_version_check,
+  `TakeBody` and `TakeNonce`, are unchanged.
+
 ## 0.13.0
 
 - The release after the dispatch cutover: checked_json ^0.6.0 and the
