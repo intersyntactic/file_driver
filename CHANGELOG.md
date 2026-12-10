@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.3
+
+- is_driver_version_check ^0.5.0 and is_driver_unit_take_loop ^0.2.3,
+  locked to the dispatch cutover's list: is_logbook 0.12.0 needs version
+  check 0.5.0, and take loop 0.2.1 can't resolve with it. No code of
+  file_driver's changes, and `bin/stopped.dart` stays the driver's own.
+- From take loop 0.2.2: when carrying out an action throws, the outcome
+  names only the exception's type, never its text, which may quote the
+  action's input.
+
 ## 0.12.2
 
 - is_logbook_format ^0.5.2, and locked to 0.5.2. The dispatch cutover's
