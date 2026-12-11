@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.13.2
+
+- Locked to the checked_json 0.6 window's amended list (r2, frozen 19:14
+  11 Dec): `is_airlock_api: ^0.39.0`, locking is_airlock_api 0.39.0 and
+  is_driver_unit_take_loop 0.3.3. Every package on the list that
+  file_driver locks is at its listed version.
+- is_airlock_api 0.39.0: a decision-kind entry may now be the airlock's
+  refusal of an undecided entry, which `readForDriver` reads as
+  `NotForThisDriver`, so the driver skips it as it skips a deny. The
+  outcome codec is unchanged.
+- is_driver_unit_take_loop 0.3.3: when the driver throws while carrying
+  out an action, the outcome names only the exception's type, not its
+  text, which may quote the action's input.
+- A subscription to the logbook is timed for the watchdog from when
+  `subscribe` returns, so a `subscribe` that throws can't leave the
+  driver looking stuck.
+
 ## 0.13.1
 
 - Locked to the checked_json 0.6 window's frozen list (r2):
