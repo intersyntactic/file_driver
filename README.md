@@ -135,7 +135,7 @@ as `file-driver-suit-N`, with:
   follows in a shared folder such as `/tmp`;
 - `LimitCORE=0`, so a crash leaves no dump of what the driver held;
 - `FILE_DRIVER_SUIT`: `suit-N`;
-- `FILE_DRIVER_ROOT`: the suit's root, `/srv/<root>/suit-N`;
+- `FILE_DRIVER_ROOT`: the suit's root, its home `/home/suit-N`;
 - `FILE_DRIVER_LOGBOOK_WRITE_SOCKET` and `FILE_DRIVER_LOGBOOK_READ_SOCKET`:
   the logbook's sockets; or, from the cutover, `DRIVER_NAME`
   (`file-driver-suit-N`) with `LOGBOOK_WRITE_SOCKET` and

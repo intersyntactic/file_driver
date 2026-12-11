@@ -3,7 +3,7 @@
 /// Today, taking the airlock's file grants (see `FileDriver`):
 ///
 ///     FILE_DRIVER_SUIT=suit-3 \
-///       FILE_DRIVER_ROOT=/srv/intersyntactic/suit-3 \
+///       FILE_DRIVER_ROOT=/home/suit-3 \
 ///       FILE_DRIVER_LOGBOOK_WRITE_SOCKET=/run/intersyntactic-logbook/logbook.sock \
 ///       FILE_DRIVER_LOGBOOK_READ_SOCKET=/run/intersyntactic-logbook-read/logbook.sock \
 ///       dart run is_file_driver:service
@@ -16,7 +16,7 @@
 ///
 ///     DRIVER_NAME=file-driver-suit-3 \
 ///       FILE_DRIVER_SUIT=suit-3 \
-///       FILE_DRIVER_ROOT=/srv/intersyntactic/suit-3 \
+///       FILE_DRIVER_ROOT=/home/suit-3 \
 ///       LOGBOOK_WRITE_SOCKET=/run/intersyntactic-logbook/logbook.sock \
 ///       LOGBOOK_READ_SOCKET=/run/intersyntactic-logbook-read/logbook.sock \
 ///       dart run is_file_driver:service
