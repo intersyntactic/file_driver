@@ -143,9 +143,11 @@ https://github.com/intersyntactic/airlock/issues/65. Until a driver writes
 
 ## The suit's root
 
-The folder the driver and the loop's programs share moves from
-`/home/suit-N`, which is `0700`, to `/srv/<root>/suit-N`, group `suit-N`,
-`2770`. Setgid gives everything made in it group `suit-N`.
+The folder the driver and the loop's programs share is the suit's home,
+`/home/suit-N`: owner and group `suit-N`, mode `0770`, so the driver reaches
+it through the suit's group. It needs no setgid bit. What the loop's
+programs make takes their group, `suit-N`, and the driver gives what it
+makes its folder's group itself.
 
 - The program units and `file-driver@` get `UMask=0007`, so a file either
   user makes stays readable and writable by the other. An editor's save
@@ -203,7 +205,7 @@ The folder the driver and the loop's programs share moves from
   from `kindsTheFileDriverReads` (`file-request-granted`, and
   `file-driver-serving`, since the subscription starts after the driver's
   own `serving` and the logbook refuses a start the reader may not see),
-  without which every read is refused; `/srv/<root>/suit-N` at `2770`;
+  without which every read is refused; `/home/suit-N` at `0770`;
   `UMask=0007`, `NoExecPaths=`, `WatchdogSec=`, `NotifyAccess=all`,
   `WatchdogSignal=SIGKILL` and `ExecStopPost=` on the units above; `file-driver@` stays `PartOf=`
   the program units with `Restart=no`, so a new wearer gets a new driver. The proof step "the file is suit-16's" becomes
@@ -216,7 +218,8 @@ The folder the driver and the loop's programs share moves from
 
 infra tested these on enspyr-syd:
 
-- With the root at `/srv`, `UMask=0007` and `NoExecPaths=`, git works,
+- With a group-writable root (the check used a `2770` folder under
+  `/srv`), `UMask=0007` and `NoExecPaths=`, git works,
   `./x.sh` is refused and `sh x.sh` runs.
 - `ExecStopPost=` runs as the unit's user after a normal stop, a `kill -9`
   and a watchdog kill, and `$SERVICE_RESULT` tells them apart.
