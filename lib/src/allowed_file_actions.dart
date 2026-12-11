@@ -302,10 +302,11 @@ final class LogbookCallsInHand {
   /// ends, or is cancelled, as `close` cancels it.
   SubscribesToEntries timingFirstDelivery(SubscribesToEntries subscribe) =>
       ({kinds, from}) {
+        // After subscribe returns, so a subscribe that throws leaves no mark.
+        final source = subscribe(kinds: kinds, from: from);
         final call = Object();
         _since[call] = _elapsed();
         void answered() => _since.remove(call);
-        final source = subscribe(kinds: kinds, from: from);
         StreamSubscription<Subscribed>? inner;
         late final StreamController<Subscribed> out;
         out = StreamController<Subscribed>(

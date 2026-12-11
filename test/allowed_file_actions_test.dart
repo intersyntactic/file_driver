@@ -462,6 +462,18 @@ void main() {
     expect(calls.isAlive(const Duration(seconds: 10)), isTrue);
   });
 
+  test('LogbookCallsInHand: a subscribe that throws leaves the driver '
+      'alive', () {
+    var now = Duration.zero;
+    final calls = LogbookCallsInHand(elapsed: () => now);
+    final subscribe = calls.timingFirstDelivery(
+      ({kinds, from}) => throw StateError('no socket'),
+    );
+    expect(subscribe, throwsStateError);
+    now = const Duration(seconds: 10);
+    expect(calls.isAlive(const Duration(seconds: 10)), isTrue);
+  });
+
   group('the take loop', () {
     late InMemoryLogbook logbook;
     late DriverUnitTakeLoop<AllowedFileAction, JsonValue> loop;
