@@ -296,6 +296,43 @@ void main() {
         );
       }
     });
+
+    test('a write that cannot remove what it built is carried out as '
+        'stopped partway, as the airlock\'s codec writes it', () async {
+      // Leaves a stray file in the folder the write staged, then fails, so
+      // the folder is not empty and cannot be removed.
+      final leaving = FilesUnderRoot(
+        root,
+        writeFileBytes: (bytes, writeToFile) async {
+          final staged = root.listSync().single;
+          File('${staged.path}/stray').writeAsStringSync('');
+          throw const FileSystemException('disk full');
+        },
+      );
+      final action = AllowedFileAction.read(
+        decisionEntry(
+          decided(Program.write, FileText(RelativePath('new/x.txt'), 'x')).body,
+        ),
+        driver,
+      )!;
+      final outcome = await carryOutAllowed(leaving, action);
+      final why = switch (outcome) {
+        StoppedPartway(:final why, done: null) => why,
+        _ => fail('not stopped partway with nothing done: $outcome'),
+      };
+      expect(why, contains('which it could not remove'));
+      expect(
+        utf8.decode(entries.outcome(action, outcome).body),
+        jsonEncode(
+          outcomeOfProposedActionToJson(
+            action.proposed,
+            Program.write.outcomeToJson(
+              StoppedPartway<Wrote>(why: why, done: null),
+            ),
+          ),
+        ),
+      );
+    });
   });
 
   group('OneFileActionAtATime', () {
