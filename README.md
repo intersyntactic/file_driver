@@ -146,6 +146,13 @@ as `file-driver-suit-N`, with:
   and writable by the group. The driver sets its own files' and folders'
   permissions, so its umask matters only if it takes the owner's bits;
 - a system call filter, if the unit has one, that allows `openat2`;
+- no `RestrictSUIDSGID=true`. systemd enforces it with a seccomp filter
+  that can't read `openat2`'s flags, which sit behind a pointer, so it
+  refuses every `openat2` with `ENOSYS` and the driver exits 78 at start
+  ("cannot open files beneath the root: … Function not implemented"). It
+  would also refuse the setgid folders (2770) the driver makes. A setuid or
+  setgid bit is made harmless instead by `NoNewPrivileges=` on every unit
+  that reaches the root, and `NoExecPaths=` on the root for the suit;
 - `WatchdogSec=` (at least a second), `NotifyAccess=all` and
   `WatchdogSignal=SIGKILL`: it tells systemd it is alive at half that
   interval, through `systemd-notify`, and stops telling it once starting,
