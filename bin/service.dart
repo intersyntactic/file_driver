@@ -1,16 +1,6 @@
-/// Runs one suit's file driver for one run of its unit, one of two ways.
-///
-/// Today, taking the airlock's file grants (see `FileDriver`):
-///
-///     FILE_DRIVER_SUIT=suit-3 \
-///       FILE_DRIVER_ROOT=/home/suit-3 \
-///       FILE_DRIVER_LOGBOOK_WRITE_SOCKET=/run/intersyntactic-logbook/logbook.sock \
-///       FILE_DRIVER_LOGBOOK_READ_SOCKET=/run/intersyntactic-logbook-read/logbook.sock \
-///       dart run is_file_driver:service
-///
-/// From the cutover, as the unit of the suit's file driver, taking the file
-/// actions the airlock allows it (see `FileTakeEntries`), when `DRIVER_NAME`
-/// is set. It must name the suit's own file driver, `file-driver-suit-3`
+/// Runs one suit's file driver for one run of its unit: it takes the file
+/// actions the airlock allows the suit's file driver (see `FileTakeEntries`).
+/// `DRIVER_NAME` must name the suit's own file driver, `file-driver-suit-3`
 /// here, so a unit never takes another suit's actions with this suit's
 /// files:
 ///
@@ -21,39 +11,30 @@
 ///       LOGBOOK_READ_SOCKET=/run/intersyntactic-logbook-read/logbook.sock \
 ///       dart run is_file_driver:service
 ///
-/// The grant way's socket variables must then be unset: a unit names one
-/// way.
-///
-/// Either way, systemd sets `INVOCATION_ID`, this run's id, and
-/// `WATCHDOG_USEC` when the unit has `WatchdogSec=`. With it the driver
-/// tells systemd it is alive at half that interval, through
-/// `systemd-notify` (the unit needs `NotifyAccess=all`), and stops telling
-/// it once one grant or action has taken the whole interval, so a hung
-/// driver is stopped. `FILE_DRIVER_MAX_BYTES` is the most a file may hold to
-/// be read, or a text to be written: 8 MiB unless set.
+/// systemd sets `INVOCATION_ID`, this run's id, and `WATCHDOG_USEC` when the
+/// unit has `WatchdogSec=`. With it the driver tells systemd it is alive at
+/// half that interval, through `systemd-notify` (the unit needs
+/// `NotifyAccess=all`), and stops telling it once starting or one action
+/// has taken the whole interval, so a hung driver is stopped.
+/// `FILE_DRIVER_MAX_BYTES` is the most a file may hold to be read, or a
+/// text to be written: 8 MiB unless set.
 ///
 /// Exits 78 when it cannot start as configured, or when the logbook refuses
 /// its serving entry or its subscription, which a restart would not change.
-/// Taking grants, it exits 1 when it stops serving, and 0 on SIGTERM or
-/// SIGINT. Taking actions, on SIGTERM or SIGINT it lets the action in hand
-/// finish and record its outcome, then exits 0; if it stops on its own, it
-/// does the same and exits 1.
+/// On SIGTERM or SIGINT it lets the action in hand finish and record its
+/// outcome, then exits 0; if it stops on its own, it does the same and
+/// exits 1.
 library;
 
 import 'dart:async';
 import 'dart:io';
 
-import 'package:is_airlock_api/is_airlock_api.dart' show UnitRun, fileDriverOf;
-import 'package:is_logbook_format/is_logbook_format.dart' show DriverName;
-import 'package:is_airlock_api/is_airlock_api.dart' as airlock show FileDriver;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_file_driver/is_file_driver.dart';
-import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
-    show Run;
 import 'package:is_logbook_client/is_logbook_client.dart';
+import 'package:is_logbook_format/is_logbook_format.dart'
+    show DriverName, UserId;
 import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart';
-import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart'
-    show UserId;
 
 Future<void> main() async {
   final env = Platform.environment;
@@ -73,67 +54,14 @@ Future<void> main() async {
   if (files.whyNothingCanBeOpened() case final why?) {
     _fail('cannot open files beneath the root: $why');
   }
-  switch (env['DRIVER_NAME']) {
-    case null:
-      await _takeGrants(env, suit, files);
-    case final name when DriverName.parse(name) == fileDriverOf(suit):
-      await _takeAllowedActions(env, airlock.FileDriver(suit), files);
-    case final name:
-      _fail(
-        'DRIVER_NAME is $name; this unit serves $suit\'s files, so it '
-        'must be ${fileDriverOf(suit)}',
-      );
+  final name = _setting(env, 'DRIVER_NAME');
+  if (DriverName.parse(name) != fileDriverOf(suit)) {
+    _fail(
+      'DRIVER_NAME is $name; this unit serves $suit\'s files, so it '
+      'must be ${fileDriverOf(suit)}',
+    );
   }
-}
-
-Future<void> _takeGrants(
-  Map<String, String> env,
-  Suit suit,
-  FilesUnderRoot files,
-) async {
-  final run =
-      Run.parse(_setting(env, 'INVOCATION_ID')) ??
-      _fail('INVOCATION_ID is not a run id (${env['INVOCATION_ID']})');
-  final writer = LogbookWriter(
-    _setting(env, 'FILE_DRIVER_LOGBOOK_WRITE_SOCKET'),
-  );
-  final reader = LogbookReader(
-    _setting(env, 'FILE_DRIVER_LOGBOOK_READ_SOCKET'),
-  );
-  final driver = FileDriver(
-    suit: suit,
-    run: run,
-    files: files,
-    writeEntry: writer.write,
-    subscribe: reader.subscribe,
-  );
-  _pingTheWatchdog(env, driver.isAlive);
-  for (final signal in [ProcessSignal.sigterm, ProcessSignal.sigint]) {
-    signal.watch().listen((_) => exit(0));
-  }
-
-  stdout.writeln('serving $suit in ${files.root.path}, run $run');
-  try {
-    await driver.serve();
-  } on Object catch (e) {
-    stderr.writeln('is_file_driver service: $e');
-    exit(1);
-  }
-}
-
-Future<void> _takeAllowedActions(
-  Map<String, String> env,
-  airlock.FileDriver driver,
-  FilesUnderRoot files,
-) async {
-  for (final name in [
-    'FILE_DRIVER_LOGBOOK_WRITE_SOCKET',
-    'FILE_DRIVER_LOGBOOK_READ_SOCKET',
-  ]) {
-    if (env.containsKey(name)) {
-      _fail('$name is set with DRIVER_NAME; a unit names one way');
-    }
-  }
+  final driver = FileDriver(suit);
   final run =
       UnitRun.fromEnvironment(env) ??
       _fail('INVOCATION_ID is not a run id (${env['INVOCATION_ID']})');

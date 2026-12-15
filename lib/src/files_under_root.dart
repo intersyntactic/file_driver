@@ -73,7 +73,7 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
   /// null when it can: the kernel opens and stats beneath the root, and
   /// refuses a step above it. A system without those calls, a sandbox that
   /// blocks them, or a kernel that ignores the confinement would otherwise
-  /// make every grant [NothingRan], or not confined, quietly.
+  /// make every action [NothingRan], or not confined, quietly.
   String? whyNothingCanBeOpened() {
     if (!kernelCallsKnownHere) {
       return 'is_file_driver does not know the kernel calls of this system';
@@ -125,8 +125,12 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
       switch (await readBytes(path)) {
         Ran(output: ReadBytes(:final bytes)) => _decode(path, bytes),
         Ran(output: ReadMissing()) => const Ran(ReadMissing()),
-        NothingRan(:final why) => NothingRan(why),
-        StoppedPartway(:final why) => StoppedPartway(why: why, done: null),
+        final NothingRan nothing => nothing,
+        StoppedPartway(:final why, :final whatWouldFixIt) => StoppedPartway(
+          why: why,
+          done: null,
+          whatWouldFixIt: whatWouldFixIt,
+        ),
       };
 
   /// Keeps a leading byte order mark, which `utf8.decode` drops, so a read

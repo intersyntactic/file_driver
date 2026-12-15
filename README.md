@@ -1,9 +1,8 @@
 # is_file_driver
 
-intersyntactic's file driver. It takes one suit's file grants from the
-logbook, reads and writes the files the airlock has decided under that
-suit's root, and records each outcome itself. The design is
-[doc/file-grants-through-the-logbook.md](doc/file-grants-through-the-logbook.md).
+intersyntactic's file driver. It takes the file actions the airlock allows
+one suit's file driver from the logbook, reads and writes those files under
+that suit's root, and records each outcome itself.
 
 - `read` returns the file's exact text, line endings and byte order mark
   included. A file that isn't UTF-8 is `NothingRan`, never decoded loosely.
@@ -31,63 +30,40 @@ suit's root, and records each outcome itself. The design is
   remove what it built, it answers `StoppedPartway`, naming what it left.
 - A file holding more than the cap (`FILE_DRIVER_MAX_BYTES`, 8 MiB unless
   set) is `NothingRan`, and so is a text that large: every byte is recorded.
-- A grant whose request doesn't decode strictly (an unknown key, a path not
-  in normal form, a NUL or a lone surrogate) is `NothingRan`, naming the
-  field.
 
 ## How it serves
 
-Each run writes `file-driver-serving` naming its suit and its run (systemd's
-`$INVOCATION_ID`), then reads `file-request-granted` from that entry on. For
-each grant naming its suit, one at a time, it:
-
-1. writes `file-request-taken`, extending the grant. If the logbook refuses
-   it as not the tip, the airlock answered first, and the grant is left
-   alone;
-2. carries the request out under the root, on an isolate of its own, so a
-   slow disk holds up only that grant and never its watchdog ping;
-3. writes `outcome-of-proposed-action`, extending its `taken`, with the body
-   agent_loop matches to its proposal: `{"proposed", "result"}`.
-
-A write it can't be sure of stops the driver rather than guess. When its
-unit stops, `ExecStopPost=` runs `stopped`, which writes
-`file-driver-stopped` with the same run and systemd's `$SERVICE_RESULT`. The
-airlock then answers whatever the run left: `NothingRan` for a grant it
-never took, `StoppedPartway` for one it took.
-
-## From the cutover: taking allowed actions
-
-With `DRIVER_NAME` set, the unit serves the suit's file driver
-(`file-driver-suit-N`) through is_driver_unit_take_loop instead, and the
-grant kinds above go unused. `DRIVER_NAME` must name the suit's own file
+The unit serves the suit's file driver (`file-driver-suit-N`) through
+is_driver_unit_take_loop. `DRIVER_NAME` must name the suit's own file
 driver, or neither the service nor `stopped` starts, so a unit never takes
 another suit's actions with this suit's files. The run:
 
-1. writes `driver-process-serving` naming the driver and its run, then reads
-   the airlock's decisions, takes and outcomes;
+1. writes `driver-process-serving` naming the driver and its run (systemd's
+   `$INVOCATION_ID`), then reads the airlock's decisions, takes and
+   outcomes;
 2. for each allow to its driver (a read, a read of bytes, or a write), writes
    a `take` naming its user and a nonce made when the process started, and
    carries out exactly what the decision holds, one action at a time, each
-   on an isolate of its own;
+   on an isolate of its own, so a slow disk never holds up its watchdog
+   ping;
 3. writes `outcome-of-proposed-action` after its take, in the bytes the
    airlock's own codec writes, retried until the logbook answers.
 
-A take an earlier run of the unit left without an outcome is finished: a
-read is read again, a write is recorded as `StoppedPartway` with nothing
-known done, and never written again. On SIGTERM the action in hand finishes
-and its outcome is written before the process exits. `stopped` writes
-`driver-process-stopped`.
-
-The logbook accepts a driver's take onto a decision only from is_logbook
-step B part 3. Until then a take is refused as not the owner, so this mode
-can be tested but not run end to end.
+A take an earlier run of the unit left without an outcome is finished by the
+next run: a read is read again, a write is recorded as `StoppedPartway` with
+nothing known done, and never written again. On SIGTERM the action in hand
+finishes and its outcome is written before the process exits. When its unit
+stops, `ExecStopPost=` runs `stopped`, which writes `driver-process-stopped`
+with the same run and systemd's `$SERVICE_RESULT`.
 
 ## What contains it
 
 It runs as a user of its own per suit, `file-driver-suit-N`, in the suit's
 group. That group is the wall: a read or write reaches what the group can
-and no more. The loop's programs run as `suit-N`, which can neither read
-grants nor write answers, since the logbook refuses them both.
+and no more. The loop's programs run as `suit-N`, which must be able to
+write neither a `take` nor an outcome: the logbook's senders table, which
+infra keeps, gives those kinds to the driver's user and must never give them
+to a suit's.
 
 The wall runs one way. Being in the suit's group lets the driver reach the
 suit's files; it gives the loop's programs nothing over the driver, since
@@ -118,7 +94,7 @@ out of the root after the driver opened it takes that write with it. It is
 still a folder their group can write, so the write reaches nothing they
 couldn't. When it starts, the service checks that the kernel opens and
 stats beneath the root and refuses a step above it, and exits 78 if not,
-rather than answer every grant `NothingRan` or serve unconfined.
+rather than answer every action `NothingRan` or serve unconfined.
 
 ## Running it
 
@@ -136,10 +112,8 @@ as `file-driver-suit-N`, with:
 - `LimitCORE=0`, so a crash leaves no dump of what the driver held;
 - `FILE_DRIVER_SUIT`: `suit-N`;
 - `FILE_DRIVER_ROOT`: the suit's root, its home `/home/suit-N`;
-- `FILE_DRIVER_LOGBOOK_WRITE_SOCKET` and `FILE_DRIVER_LOGBOOK_READ_SOCKET`:
-  the logbook's sockets; or, from the cutover, `DRIVER_NAME`
-  (`file-driver-suit-N`) with `LOGBOOK_WRITE_SOCKET` and
-  `LOGBOOK_READ_SOCKET` instead, never both;
+- `DRIVER_NAME`: `file-driver-suit-N`;
+- `LOGBOOK_WRITE_SOCKET` and `LOGBOOK_READ_SOCKET`: the logbook's sockets;
 - `FILE_DRIVER_MAX_BYTES`: optional, the cap above;
 - `UMask=0007` on the program units: the driver and the loop's programs are
   different users in the suit's group, so what one makes must stay readable
@@ -156,12 +130,12 @@ as `file-driver-suit-N`, with:
 - `WatchdogSec=` (at least a second), `NotifyAccess=all` and
   `WatchdogSignal=SIGKILL`: it tells systemd it is alive at half that
   interval, through `systemd-notify`, and stops telling it once starting,
-  or one grant, has taken the whole interval, so a hung driver is stopped
+  or one action, has taken the whole interval, so a hung driver is stopped
   without a core dump of what it held. `NotifyAccess=all` lets any process
   in the driver's own unit tell systemd it is alive, which is why the
   loop's programs must run in a unit of their own;
-- `ExecStopPost=` running `stopped` with the same `FILE_DRIVER_SUIT` and
-  write socket.
+- `ExecStopPost=` running `stopped` with the same `FILE_DRIVER_SUIT`,
+  `DRIVER_NAME` and write socket.
 
 The service is `dart run is_file_driver:service`; `stopped` is
 `dart run is_file_driver:stopped`.

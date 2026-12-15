@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:checked_json/checked_json.dart';
 import 'package:is_file_driver/is_file_driver.dart';
 import 'package:is_file_driver/src/kernel_files.dart'
     show NameInFolder, OpenFolder;
@@ -82,8 +81,7 @@ void main() {
     }
 
     // The two below pin the caller's side: RelativePath normalises when it
-    // is built, so the driver only ever sees the normal form. The driver
-    // refuses a raw `..` or leading `/` in a grant (see 'answer').
+    // is built, so the driver only ever sees the normal form.
     test('a caller\'s .. that lands back inside is sent normalised', () async {
       await files.write(FileText(RelativePath('gone/../kept.txt'), 'x'));
       expect(File('${root.path}/kept.txt').readAsStringSync(), 'x');
@@ -678,103 +676,6 @@ void main() {
         FilesUnderRoot(Directory('${base.path}/gone')).whyNothingCanBeOpened(),
         '${base.path}/gone: No such file or directory',
       );
-    });
-  });
-
-  group('answer', () {
-    /// The outcome a grant of [request], JSON text, gets, as the outcome
-    /// entry's `result` holds it.
-    Future<String> raw(String request) async => jsonEncode(
-      await outcomeOfGrant(
-        files,
-        JsonObject.decode(
-          '{"proposed":"${'ab' * 32}","suit":"suit-1","request":$request}',
-        ),
-      ),
-    );
-
-    const write = '{"kind":"write","file":{"path":"a","text":"x"}}';
-
-    test('is the outcome as JSON', () async {
-      expect(
-        await raw('{"kind":"read","path":"a"}'),
-        '{"kind":"ran","output":{"kind":"missing"}}',
-      );
-    });
-
-    test('answers each kind in the bytes 0.6.2 wrote', () async {
-      expect(await raw(write), '{"kind":"ran","output":{"replaced":false}}');
-      expect(await raw(write), '{"kind":"ran","output":{"replaced":true}}');
-      expect(
-        await raw('{"kind":"read","path":"a"}'),
-        '{"kind":"ran","output":{"kind":"text","text":"x"}}',
-      );
-      expect(
-        await raw('{"kind":"readBytes","path":"a"}'),
-        '{"kind":"ran","output":{"kind":"bytes","base64":"eA=="}}',
-      );
-    });
-
-    test('writes a surrogate pair sent as escapes, byte for byte', () async {
-      expect(
-        await raw(
-          r'{"kind":"write","file":{"path":"e","text":"\uD83D\uDE00"}}',
-        ),
-        '{"kind":"ran","output":{"replaced":false}}',
-      );
-      expect(
-        File('${root.path}/e').readAsBytesSync(),
-        utf8.encode('\u{1F600}'),
-      );
-    });
-
-    test('refuses what is not a file request, and does nothing', () async {
-      // Each with the path its refusal names, where it names one. An unknown
-      // key is refused by the object holding it, never by the key itself.
-      for (final (request, field) in const [
-        ('{"kind":"delete","path":"a"}', '`request.kind`'),
-        ('{"kind":"write","path":"a"}', '`request.file`'),
-        ('{"kind":"read","path":3}', '`request.path`'),
-        ('{"kind":"read","path":"a","extra":1}', '`request` is not limited'),
-        ('{"kind":"read","path":"./a"}', '`request.path`'),
-        (
-          '{"kind":"write","file":{"path":"gone/../a","text":"x"}}',
-          '`request.file.path`',
-        ),
-        (
-          '{"kind":"write","file":{"path":"/a","text":"x"}}',
-          '`request.file.path`',
-        ),
-        // What would not reach the disk as written: the file system cuts a
-        // name at NUL, and Dart's UTF-8 encoder turns a lone surrogate, in a
-        // name or in text, into U+FFFD. A NUL in text is stored as written.
-        (r'{"kind":"read","path":"a\u0000b"}', '`request.path`'),
-        (
-          r'{"kind":"write","file":{"path":"a\uD800","text":"x"}}',
-          '`request.file.path`',
-        ),
-        (
-          r'{"kind":"write","file":{"path":"a","text":"x\uDC00"}}',
-          '`request.file.text`',
-        ),
-        (
-          r'{"kind":"write","file":{"path":"a","text":"\uD800x"}}',
-          '`request.file.text`',
-        ),
-        ('"not an object"', null),
-      ]) {
-        final outcome = Outcome<Never>.fromJson(
-          JsonValue.parse(jsonDecode(await raw(request))),
-          (_) => throw const FormatException('output'),
-        );
-        final why = nothingRan(outcome);
-        expect(why, startsWith('not a grant'));
-        expect(why, isNot(contains('extra')), reason: request);
-        if (field != null) {
-          expect(why, contains(field), reason: request);
-        }
-      }
-      expect(root.listSync(), isEmpty);
     });
   });
 }

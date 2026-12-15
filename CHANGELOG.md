@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.14.0
+
+- For r4, where the flight director writes decisions in is_logbook_format
+  0.6 or later: a decision head there ends with an empty line and may list
+  `reads`, which 0.13.2's reader refuses. Moves to is_logbook_client
+  ^0.14.0, is_logbook_format ^0.9.0, is_driver_unit_take_loop ^0.4.0 and
+  is_outcome_vocabulary ^0.4.1. Decisions are still read through
+  is_airlock_api (^0.43.0) until is_flight_director_entries publishes.
+- Grant mode is gone. The service and `stopped` need `DRIVER_NAME`, naming
+  the suit's own file driver, and the logbook's `LOGBOOK_WRITE_SOCKET` and
+  `LOGBOOK_READ_SOCKET`; without `DRIVER_NAME` both exit 78.
+  `FILE_DRIVER_LOGBOOK_WRITE_SOCKET` and `FILE_DRIVER_LOGBOOK_READ_SOCKET`
+  are no longer read. `FileDriver` (the grant server), `outcomeOfGrant`
+  and the grant kinds are removed.
+- `NothingRan` and `StoppedPartway` that the driver passes on keep
+  `whatWouldFixIt`. The driver never sets it, so what it writes is what
+  0.13.2 wrote.
+- No longer depends on is_driver_version_check or
+  is_unix_socket_user_check: `TakeBody`, `TakeNonce` and `UserId` come
+  from is_logbook_format.
+
 ## 0.13.2
 
 - Locked to the checked_json 0.6 window's amended list (r2, frozen 19:14

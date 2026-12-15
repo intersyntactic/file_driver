@@ -1,8 +1,9 @@
 name: is_file_driver
 description: >-
-  intersyntactic's file driver: takes one suit's file grants from the
-  logbook, carries them out under that suit's root, and records each outcome.
-version: 0.13.2
+  intersyntactic's file driver: takes the file actions the airlock allows one
+  suit's file driver from the logbook, carries them out under that suit's
+  root, and records each outcome.
+version: 0.14.0
 repository: https://github.com/intersyntactic/file_driver
 
 environment:
@@ -11,18 +12,16 @@ environment:
 dependencies:
   checked_json: ^0.6.0
   ffi: ^2.2.0
-  is_airlock_api: ^0.39.0
-  is_content_id: ^0.2.0
-  is_driver_unit_take_loop: ^0.3.0
-  is_driver_version_check: ^0.5.0
-  is_file_request_vocabulary: ^0.6.0
-  is_logbook_client: ^0.12.0
-  is_logbook_format: ^0.5.2
-  is_outcome_vocabulary: ^0.3.0
+  is_airlock_api: ^0.43.0
+  is_driver_unit_take_loop: ^0.4.0
+  is_file_request_vocabulary: ^0.6.1
+  is_logbook_client: ^0.14.0
+  is_logbook_format: ^0.9.0
+  is_outcome_vocabulary: ^0.4.1
   is_pool_user_vocabulary: ^0.2.0
   is_relative_path_vocabulary: ^0.2.1
   is_shapes: ^0.8.0
-  is_unix_socket_user_check: ^0.2.1
 dev_dependencies:
+  is_content_id: ^0.2.0
   lints: ^6.1.0
   test: ^1.25.0

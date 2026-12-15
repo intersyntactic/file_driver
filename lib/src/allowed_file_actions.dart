@@ -9,25 +9,19 @@ import 'package:is_airlock_api/is_airlock_api.dart'
         AllowedReadBytes,
         AllowedWrite,
         ForThisDriver,
-        NotForThisDriver,
-        OtherDriverProcessServing,
-        UnitRun,
-        outcomeOfProposedActionToJson;
+        NotForThisDriver;
 import 'package:is_airlock_api/is_airlock_api.dart' as airlock show FileDriver;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
-import 'package:is_driver_version_check/is_driver_version_check.dart'
-    show TakeBody, TakeNonce;
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
     show FileText;
 import 'package:is_logbook_client/is_logbook_client.dart'
     show Entry, Subscribed;
-import 'package:is_logbook_format/is_logbook_format.dart' show Kind;
+import 'package:is_logbook_format/is_logbook_format.dart'
+    show Kind, TakeBody, TakeNonce, UserId;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
 import 'package:is_shapes/is_shapes.dart' show EntryId;
 import 'package:checked_json/checked_json.dart' show JsonValue;
-import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart'
-    show UserId;
 
 import 'files_under_root.dart';
 
@@ -43,9 +37,12 @@ sealed class AllowedFileAction {
   /// a decision, or is a deny or an allow to another driver. A decision
   /// that can't be read throws a [FormatException], which the take loop
   /// reports and skips.
-  static AllowedFileAction? read(Entry entry, airlock.FileDriver driver) {
+  static AllowedFileAction? read(Entry entry, FileDriver driver) {
     if (entry.kind != Kind.airlockDecisionOnAction) return null;
-    return switch (AirlockDecisionOnAction.readForDriver(entry.body, driver)) {
+    return switch (AirlockDecisionOnAction.readForDriver(
+      entry.body,
+      airlock.FileDriver(driver.suit),
+    )) {
       NotForThisDriver() => null,
       ForThisDriver(
         entry: AirlockDecisionOnAction(:final proposed),
@@ -109,7 +106,7 @@ final class FileTakeEntries
          run,
        )!; // a file driver is no program driver
 
-  final airlock.FileDriver driver;
+  final FileDriver driver;
 
   /// The user this process runs as, which every take names.
   final UserId user;
@@ -193,11 +190,13 @@ Outcome<JsonValue> _outputAsJson<O extends Object>(
   JsonValue Function(O output) toJson,
 ) => switch (outcome) {
   Ran(:final output) => Ran(toJson(output)),
-  NothingRan(:final why) => NothingRan(why),
-  StoppedPartway(:final why, :final done) => StoppedPartway(
-    why: why,
-    done: done == null ? null : toJson(done),
-  ),
+  final NothingRan nothing => nothing,
+  StoppedPartway(:final why, :final done, :final whatWouldFixIt) =>
+    StoppedPartway(
+      why: why,
+      done: done == null ? null : toJson(done),
+      whatWouldFixIt: whatWouldFixIt,
+    ),
 };
 
 /// [carryOutAllowed] worked out on an isolate of its own, so a slow kernel
@@ -276,7 +275,7 @@ final class OneFileActionAtATime {
 /// the logbook answers it, and each subscription until it first delivers
 /// (its backlog ends with `CaughtUp`, so a live logbook always delivers).
 /// A logbook that takes a call and never answers then lets systemd stop the
-/// driver, as the grant path's own timing does.
+/// driver.
 final class LogbookCallsInHand {
   /// [elapsed] as [OneFileActionAtATime] takes it.
   LogbookCallsInHand({Duration Function()? elapsed})
