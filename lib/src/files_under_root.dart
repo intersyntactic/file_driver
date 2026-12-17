@@ -299,7 +299,7 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
         final real = switch (top.whereBeneath(through)) {
           Beneath(:final path) => path.value,
           NotBeneath() => throw LeavesTheFolder(linked),
-          BeneathUnderANameNoPathHolds() => throw _Refused(
+          UnderANameNoPathHolds() => throw _Refused(
             '$path is a link to a file whose name can\'t be recorded',
           ),
         };

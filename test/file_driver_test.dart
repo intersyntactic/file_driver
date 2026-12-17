@@ -522,6 +522,31 @@ void main() {
       // APFS refuses such a name outright (EILSEQ), so only Linux has one.
       skip: Platform.isMacOS ? 'macOS can\'t make the file' : false,
     );
+
+    test(
+      'a write through a link to a file whose name isn\'t UTF-8 is refused '
+      'as unrecordable, never as may-have-run',
+      () async {
+        // Dart names files by String, so the shell makes the byte 0xFF.
+        const name = r'"$(printf "odd\377.txt")"';
+        final made = Process.runSync('sh', [
+          '-c',
+          'printf old > $name && ln -s $name alias.txt',
+        ], workingDirectory: root.path);
+        expect(made.exitCode, 0, reason: '${made.stderr}');
+        final why = nothingRan(
+          await files.write(FileText(RelativePath('alias.txt'), 'new')),
+        );
+        expect(why, contains('whose name can\'t be recorded'));
+        final kept = Process.runSync('sh', [
+          '-c',
+          'cat $name',
+        ], workingDirectory: root.path);
+        expect(kept.stdout, 'old');
+      },
+      // APFS refuses a name that isn't UTF-8, so only Linux has one.
+      skip: Platform.isMacOS ? 'macOS can\'t make the file' : false,
+    );
   });
 
   test(

@@ -89,10 +89,11 @@ final class NotBeneath extends WhereBeneath {
   const NotBeneath();
 }
 
-/// Beneath the folder, under a name no [RelativePath] holds, such as one with
-/// a noncharacter, which could not be recorded.
-final class BeneathUnderANameNoPathHolds extends WhereBeneath {
-  const BeneathUnderANameNoPathHolds();
+/// Under a name no [RelativePath] holds, so it could not be recorded: one
+/// with a noncharacter, or one that isn't UTF-8, which can't be read far
+/// enough to say whether it is beneath the folder.
+final class UnderANameNoPathHolds extends WhereBeneath {
+  const UnderANameNoPathHolds();
 }
 
 /// A folder this process holds open. Paths opened from it are resolved by
@@ -224,11 +225,16 @@ final class OpenFolder {
   /// Where [file] really is, seen from this folder, links resolved.
   WhereBeneath whereBeneath(OpenFile file) {
     final folder = '${_realPath(_descriptor)}/';
-    final real = _realPath(file._descriptor);
+    final String real;
+    try {
+      real = _realPath(file._descriptor);
+    } on FormatException {
+      return const UnderANameNoPathHolds();
+    }
     if (!real.startsWith(folder)) return const NotBeneath();
     return switch (RelativePath.parse(real.substring(folder.length))) {
       final path? => Beneath(path),
-      null => const BeneathUnderANameNoPathHolds(),
+      null => const UnderANameNoPathHolds(),
     };
   }
 

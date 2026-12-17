@@ -92,7 +92,7 @@ final class AllowedFileWrite extends AllowedFileAction {
 /// process: [run] of a unit of [driver], running as [user]. It reads only
 /// allows to [driver], so a unit takes only its own suit's file actions.
 ///
-/// An outcome's output is carried as the JSON its program's codec writes
+/// An outcome's output is carried as the JSON its allow's codec writes
 /// ([carryOutAllowed]), so one entry type serves all three actions.
 final class FileTakeEntries
     implements ReadsAndWritesTakeEntries<AllowedFileAction, JsonValue> {

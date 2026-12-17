@@ -22,7 +22,7 @@ import 'package:is_file_driver/is_file_driver.dart'
         OneFileActionAtATime,
         carryOutAllowed;
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
-    show FileText, Wrote;
+    show FileText, ReadResult, ReadText, Wrote;
 import 'package:is_flight_director_entries/is_flight_director_entries.dart'
     show
         Allow,
@@ -194,6 +194,49 @@ void main() {
         ),
         throwsFormatException,
       );
+    });
+
+    group('a write decision as the logbook holds its JSON', () {
+      /// A write decision for this driver, with [path] and [text] put into
+      /// its JSON as written: JSON escapes are read as JSON reads them.
+      Uint8List writing({String path = 'a', String text = 'x'}) {
+        final body = utf8.decode(
+          decided(WriteAction(FileText(RelativePath('PATHMARK'), 'TEXTMARK')))
+              .body,
+        );
+        return utf8.encode(
+          body.replaceFirst('PATHMARK', path).replaceFirst('TEXTMARK', text),
+        );
+      }
+
+      test(
+        'throws a FormatException for a NUL in the path or a lone '
+        'surrogate in the text, which would not reach the disk as written',
+        () {
+          for (final body in [
+            writing(path: r'a\u0000b'),
+            writing(text: r'\uD800x'),
+            writing(text: r'x\uDC00'),
+          ]) {
+            expect(
+              () => AllowedFileAction.read(decisionEntry(body), driver),
+              throwsFormatException,
+            );
+          }
+        },
+      );
+
+      test('writes a surrogate pair sent as escapes, byte for byte', () async {
+        final action = AllowedFileAction.read(
+          decisionEntry(writing(text: r'😀')),
+          driver,
+        )!;
+        await carryOutAllowed(files, action);
+        expect(
+          File('${root.path}/a').readAsBytesSync(),
+          utf8.encode('\u{1F600}'),
+        );
+      });
     });
 
     test('skips a decision for another suit\'s driver from its head alone, '
@@ -591,6 +634,17 @@ void main() {
       expect(done(), isTrue);
     }
 
+    /// [outcome]'s result, read as the loop that proposed it reads it.
+    Outcome<O> outcomeIn<O extends Object>(
+      Entry outcome,
+      O Function(JsonValue output) outputFromJson,
+    ) => Outcome.fromJson(
+      (readOutcomeOfProposedAction(utf8.decode(outcome.body)) ??
+              fail('not an outcome entry'))
+          .result,
+      outputFromJson,
+    );
+
     Map<String, Object?> resultOf(Entry outcome) =>
         logbook.bodyOf(outcome)['result']
             as Map<String, Object?>; // cast-ok: test reads its own JSON
@@ -688,13 +742,17 @@ void main() {
         unawaited(loop.run());
         await until(() => logbook.of(Kind.outcomeOfProposedAction).length == 2);
         final [read, write] = logbook.of(Kind.outcomeOfProposedAction);
-        expect(resultOf(read)['kind'], 'ran');
-        expect(resultOf(read)['output'], {
-          'charactersReplaced': true,
-          'kind': 'text',
-          'text': 'before\u{FFFD}after',
-        });
-        expect(resultOf(write)['kind'], 'ran');
+        expect(
+          outcomeIn(read, ReadResult.fromJson),
+          isA<Ran<ReadResult>>().having(
+            (r) => r.output,
+            'output',
+            isA<ReadText>()
+                .having((t) => t.text, 'text', 'before\u{FFFD}after')
+                .having((t) => t.charactersReplaced, 'replaced', isTrue),
+          ),
+        );
+        expect(outcomeIn(write, Wrote.fromJson), isA<Ran<Wrote>>());
         expect(File('${root.path}/b').readAsStringSync(), 'next');
         expect(problems, isEmpty);
       },
@@ -722,9 +780,17 @@ void main() {
       await allow(decided(ReadAction(pathA)).body);
       unawaited(failing.run());
       await until(() => logbook.of(Kind.outcomeOfProposedAction).isNotEmpty);
-      final result = resultOf(logbook.of(Kind.outcomeOfProposedAction).single);
-      expect(result['kind'], 'nothingRan');
-      expect(result['why'], unencodableNothingRan.why);
+      expect(
+        outcomeIn(
+          logbook.of(Kind.outcomeOfProposedAction).single,
+          ReadResult.fromJson,
+        ),
+        isA<NothingRan>().having(
+          (n) => n.why,
+          'why',
+          unencodableNothingRan.why,
+        ),
+      );
       expect(problems, [isA<OutcomeUnencodable>()]);
     });
   });
