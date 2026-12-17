@@ -4,13 +4,14 @@
 
 - For r4: decisions are the flight director's, kind
   `flight-director-decision-on-action`, read through
-  is_flight_director_entries ^0.1.0 in place of is_airlock_api. A decision
+  is_flight_director_entries ^0.2.0 in place of is_airlock_api. A decision
   for another driver is skipped from its head alone. Moves to checked_json
-  ^0.7.5, is_driver_unit_take_loop ^0.6.0, is_logbook_client ^0.16.0,
+  ^0.7.6, is_driver_unit_take_loop ^0.8.0, is_logbook_client ^0.16.0,
   is_logbook_vocabulary ^0.11.0 (in place of is_logbook_format),
   is_node_vocabulary ^0.1.0 (in place of is_shapes), is_outcome_vocabulary
-  ^0.5.0, is_file_request_vocabulary ^0.7.1 and
-  is_relative_path_vocabulary ^0.2.2.
+  ^0.5.0, is_file_request_vocabulary ^0.8.0,
+  is_relative_path_vocabulary ^0.2.2 and is_trajectory_os_user_vocabulary
+  ^0.3.0 (in place of is_pool_user_vocabulary).
 - A file read keeps its text with U+FFFD in place of each noncharacter, and
   the result says `charactersReplaced`; only `readBytes` is exact.
 - A write through a link to a file whose name holds a noncharacter is

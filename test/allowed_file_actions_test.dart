@@ -29,13 +29,10 @@ import 'package:is_flight_director_entries/is_flight_director_entries.dart'
         AllowedRead,
         AllowedReadBytes,
         AllowedWrite,
+        Decision,
+        Deny,
         FlightDirectorDecisionOnAction,
-        ForThisDriver,
-        GrantRead,
-        GrantWrite,
-        NotAProposalToDecide,
-        ProposalToDecide,
-        Refuse;
+        ForThisDriver;
 import 'package:is_flight_rules/is_flight_rules.dart' show RefusedByRules;
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
@@ -43,8 +40,9 @@ import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
     show EntryId, TrajectoryId;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
-import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart' show Suit;
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
+    show Suit;
 import 'package:test/test.dart';
 
 import 'in_memory_logbook.dart';
@@ -60,9 +58,9 @@ final me = UserId.parse(1001)!;
 final someoneElse = UserId.parse(1002)!;
 final pathA = RelativePath('a');
 
-/// The flight director's decision on a proposal of [action], made as the
-/// flight director makes it, on a trajectory of [on] (suit-1 by default): a
-/// read or write is allowed, or denied when [deny]. `proposed` is the
+/// The flight director's decision on a proposal of [action], built with
+/// the factories the flight director uses: a read or write allowed to [on]'s
+/// file driver (suit-1's by default), or denied when [deny]. `proposed` is the
 /// proposal's entry id; [seed] makes proposals of one action differ.
 ({Uint8List body, EntryId proposed}) decided(
   Action<Object> action, {
@@ -74,29 +72,46 @@ final pathA = RelativePath('a');
     '${ActionProposedByAgentLoop.kind}\n${objectOf(seed).hex}\n'
     '${action.proposal(at: ProposedForTheModelCall.at(0))}',
   );
-  final proposal = switch (ProposalToDecide.read(stored, (
-    id: trajectory,
-    suit: on ?? suit,
-    post: null,
-  ))) {
-    final ProposalToDecide p => p,
-    NotAProposalToDecide(:final why) => fail('not a proposal: $why'),
-  };
-  const refused = Refuse(RefusedByRules('not in these tests'));
-  final decision = proposal.decided(
-    validUntil: DateTime.utc(2099),
-    blocked: {},
-    modelDriverOf: (_) => null,
-    onRead: (_) => deny ? refused : const GrantRead(by: null),
-    onWrite: (_) => deny ? refused : const GrantWrite(by: null),
-    onRun: (_) => refused,
-    onWebRequests: (_) => refused,
-    onFetch: (_) => refused,
-    onModelCall: (_) => refused,
-    onPost: (_) => refused,
+  final to = FileDriver(on ?? suit);
+  final validUntil = DateTime.utc(2099);
+  final Decision decision = deny
+      ? Deny.of(action, const RefusedByRules('not in these tests'), [])
+      : switch (action) {
+          ReadAction(:final path) => AllowedRead.of(
+            path,
+            by: null,
+            driver: to,
+            validUntil: validUntil,
+            reliedOn: [],
+          ),
+          ReadBytesAction(:final path) => AllowedReadBytes.of(
+            path,
+            by: null,
+            driver: to,
+            validUntil: validUntil,
+            reliedOn: [],
+          ),
+          WriteAction(:final file) => AllowedWrite.of(
+            file,
+            by: null,
+            driver: to,
+            validUntil: validUntil,
+            reliedOn: [],
+          ),
+          _ => fail('these tests decide only file actions: $action'),
+        };
+  final entry = FlightDirectorDecisionOnAction.answering(
+    stored,
+    trajectory: trajectory,
+    place: ProposedForTheModelCall.at(0),
+    decision: decision,
   );
-  return (body: decision.toEntryBody(), proposed: proposal.id);
+  return (body: entry.toEntryBody(), proposed: entry.proposed);
 }
+
+/// [entry] read by this suit's driver.
+AllowedFileAction? readAllowed(Entry entry) =>
+    AllowedFileAction.read(entry, driver);
 
 /// The allow in [body], a decision addressed to this suit's driver, as the
 /// flight director's codec for its outcome sees it.
@@ -144,19 +159,19 @@ void main() {
       final bytes = decided(ReadBytesAction(pathA));
       final write = decided(WriteAction(FileText(pathA, 'x')));
       expect(
-        AllowedFileAction.read(decisionEntry(read.body), driver),
+        readAllowed(decisionEntry(read.body)),
         isA<AllowedFileRead>()
             .having((a) => a.path, 'path', pathA)
             .having((a) => a.proposed, 'proposed', read.proposed),
       );
       expect(
-        AllowedFileAction.read(decisionEntry(bytes.body), driver),
+        readAllowed(decisionEntry(bytes.body)),
         isA<AllowedFileReadBytes>()
             .having((a) => a.path, 'path', pathA)
             .having((a) => a.proposed, 'proposed', bytes.proposed),
       );
       expect(
-        AllowedFileAction.read(decisionEntry(write.body), driver),
+        readAllowed(decisionEntry(write.body)),
         isA<AllowedFileWrite>()
             .having((a) => a.file.path, 'path', pathA)
             .having((a) => a.file.text, 'text', 'x')
@@ -168,18 +183,11 @@ void main() {
         'decision', () {
       final denied = decided(ReadAction(pathA), deny: true);
       final theirs = decided(WriteAction(FileText(pathA, 'x')), on: otherSuit);
+      expect(readAllowed(decisionEntry(denied.body)), isNull);
+      expect(readAllowed(decisionEntry(theirs.body)), isNull);
       expect(
-        AllowedFileAction.read(decisionEntry(denied.body), driver),
-        isNull,
-      );
-      expect(
-        AllowedFileAction.read(decisionEntry(theirs.body), driver),
-        isNull,
-      );
-      expect(
-        AllowedFileAction.read(
+        readAllowed(
           entryOf(Kind.take, TakeBody(me, TakeNonce.generate()).encode()),
-          driver,
         ),
         isNull,
       );
@@ -188,10 +196,7 @@ void main() {
     test('throws a FormatException for a decision it can\'t read, which the '
         'take loop reports and skips', () {
       expect(
-        () => AllowedFileAction.read(
-          decisionEntry(utf8.encode('not a decision')),
-          driver,
-        ),
+        () => readAllowed(decisionEntry(utf8.encode('not a decision'))),
         throwsFormatException,
       );
     });
@@ -219,7 +224,7 @@ void main() {
             writing(text: r'x\uDC00'),
           ]) {
             expect(
-              () => AllowedFileAction.read(decisionEntry(body), driver),
+              () => readAllowed(decisionEntry(body)),
               throwsFormatException,
             );
           }
@@ -227,10 +232,7 @@ void main() {
       );
 
       test('writes a surrogate pair sent as escapes, byte for byte', () async {
-        final action = AllowedFileAction.read(
-          decisionEntry(writing(text: r'😀')),
-          driver,
-        )!;
+        final action = readAllowed(decisionEntry(writing(text: r'😀')))!;
         await carryOutAllowed(files, action);
         expect(
           File('${root.path}/a').readAsBytesSync(),
@@ -256,11 +258,8 @@ void main() {
       final mine = withBrokenRest(
         decided(WriteAction(FileText(pathA, 'x'))).body,
       );
-      expect(AllowedFileAction.read(decisionEntry(theirs), driver), isNull);
-      expect(
-        () => AllowedFileAction.read(decisionEntry(mine), driver),
-        throwsFormatException,
-      );
+      expect(readAllowed(decisionEntry(theirs)), isNull);
+      expect(() => readAllowed(decisionEntry(mine)), throwsFormatException);
     });
   });
 
@@ -296,7 +295,7 @@ void main() {
 
     test('only reads count as reads', () {
       AllowedFileAction actionOf(Uint8List body) =>
-          AllowedFileAction.read(decisionEntry(body), driver)!;
+          readAllowed(decisionEntry(body))!;
       expect(
         entries.onlyReads(actionOf(decided(ReadAction(pathA)).body)),
         isTrue,
@@ -352,7 +351,7 @@ void main() {
                   .outcomeToJson(await twin.read(outside)),
         ),
       ]) {
-        final action = AllowedFileAction.read(decisionEntry(body), driver)!;
+        final action = readAllowed(decisionEntry(body))!;
         final ours = entries.outcome(
           action,
           await carryOutAllowed(files, action),
@@ -370,7 +369,7 @@ void main() {
     test('a write that stopped partway holds what the flight director\'s codec '
         'writes, with done known and unknown', () {
       final body = decided(WriteAction(FileText(pathA, 'x'))).body;
-      final action = AllowedFileAction.read(decisionEntry(body), driver)!;
+      final action = readAllowed(decisionEntry(body))!;
       for (final done in const [Wrote(replaced: true), null]) {
         final ours = entries.outcome(
           action,
@@ -404,7 +403,7 @@ void main() {
       final body = decided(
         WriteAction(FileText(RelativePath('new/x.txt'), 'x')),
       ).body;
-      final action = AllowedFileAction.read(decisionEntry(body), driver)!;
+      final action = readAllowed(decisionEntry(body))!;
       final outcome = await carryOutAllowed(leaving, action);
       final why = switch (outcome) {
         StoppedPartway(:final why, done: null) => why,
@@ -425,10 +424,7 @@ void main() {
   });
 
   group('OneFileActionAtATime', () {
-    final action = AllowedFileAction.read(
-      decisionEntry(decided(ReadAction(pathA)).body),
-      driver,
-    )!;
+    final action = readAllowed(decisionEntry(decided(ReadAction(pathA)).body))!;
 
     test(
       'carries out one action at a time, in the order handed over',
@@ -506,9 +502,8 @@ void main() {
   group('OneFileActionAtATime.stop', () {
     test('the action in hand finishes; one still waiting answers NothingRan, '
         'and is never carried out', () async {
-      final action = AllowedFileAction.read(
+      final action = readAllowed(
         decisionEntry(decided(WriteAction(FileText(pathA, 'x'))).body),
-        driver,
       )!;
       final finish = Completer<void>();
       var carriedOut = 0;
@@ -760,9 +755,8 @@ void main() {
 
     test('an outcome that can\'t be encoded fails as an Exception, so the '
         'take loop records its fallback in its place', () async {
-      final action = AllowedFileAction.read(
+      final action = readAllowed(
         decisionEntry(decided(ReadAction(pathA)).body),
-        driver,
       )!;
       const unencodable = NothingRan('no \u{FDD0} here');
       expect(
