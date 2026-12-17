@@ -16,10 +16,12 @@ import 'package:is_flight_director_entries/is_flight_director_entries.dart'
 import 'package:is_logbook_client/is_logbook_client.dart'
     show Entry, Subscribed;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
-    show Kind, TakeBody, TakeNonce, UserId;
+    show DriverName, Kind, TakeBody, TakeNonce, UserId;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart' show EntryId;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
+    show FileDriverUser, NumberedSuit, OneUser, Suit;
 import 'package:checked_json/checked_json.dart' show JsonValue;
 
 import 'files_under_root.dart';
@@ -336,3 +338,21 @@ final class LogbookCallsInHand {
   bool isAlive(Duration limit) =>
       _since.values.every((since) => _elapsed() - since < limit);
 }
+
+/// The file driver [name] names, when it serves [suit]'s files; null when
+/// [name] is no file driver's, or another suit's.
+FileDriver? fileDriverServing(Suit suit, String name) =>
+    switch (DriverName.parse(name)) {
+      final driverName? => switch (FileDriver.named(driverName)) {
+        final driver? when driver.suit == suit => driver,
+        _ => null,
+      },
+      null => null,
+    };
+
+/// The name [suit]'s file driver has, for a message: a numbered suit's
+/// whole name, and root's with its agency left open, since root has none.
+String fileDriverNameFor(Suit suit) => switch (suit) {
+  final NumberedSuit numbered => FileDriverUser.of(numbered).name,
+  OneUser() => '<agency>-file-driver-root',
+};

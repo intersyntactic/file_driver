@@ -1,12 +1,12 @@
 /// Runs one suit's file driver for one run of its unit: it takes the file
 /// actions the flight director allows the suit's file driver (see `FileTakeEntries`).
-/// `DRIVER_NAME` must name the suit's own file driver, `file-driver-suit-3`
-/// here, so a unit never takes another suit's actions with this suit's
-/// files:
+/// `DRIVER_NAME` must name the suit's own file driver,
+/// `<agency>-file-driver-suit-3` here, so a unit never takes another suit's
+/// actions with this suit's files:
 ///
-///     DRIVER_NAME=file-driver-suit-3 \
-///       FILE_DRIVER_SUIT=suit-3 \
-///       FILE_DRIVER_ROOT=/home/suit-3 \
+///     DRIVER_NAME=<agency>-file-driver-suit-3 \
+///       FILE_DRIVER_SUIT=<agency>-suit-3 \
+///       FILE_DRIVER_ROOT=/home/<agency>-suit-3 \
 ///       LOGBOOK_WRITE_SOCKET=/run/intersyntactic-logbook/logbook.sock \
 ///       LOGBOOK_READ_SOCKET=/run/intersyntactic-logbook-read/logbook.sock \
 ///       dart run is_file_driver:service
@@ -32,8 +32,7 @@ import 'dart:io';
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_file_driver/is_file_driver.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
-    show DriverName, UserId;
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart' show UserId;
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 
 Future<void> main() async {
@@ -55,13 +54,12 @@ Future<void> main() async {
     _fail('cannot open files beneath the root: $why');
   }
   final name = _setting(env, 'DRIVER_NAME');
-  if (DriverName.parse(name) != fileDriverOf(suit)) {
-    _fail(
-      'DRIVER_NAME is $name; this unit serves $suit\'s files, so it '
-      'must be ${fileDriverOf(suit)}',
-    );
-  }
-  final driver = FileDriver(suit);
+  final driver =
+      fileDriverServing(suit, name) ??
+      _fail(
+        'DRIVER_NAME is $name; this unit serves ${suit.name}\'s files, so it '
+        'must be ${fileDriverNameFor(suit)}',
+      );
   final run =
       UnitRun.fromEnvironment(env) ??
       _fail('INVOCATION_ID is not a run id (${env['INVOCATION_ID']})');

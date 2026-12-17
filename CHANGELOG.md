@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.15.0
+
+- For r4: every user name starts with its agency
+  (is_trajectory_os_user_vocabulary ^0.4.0). `FILE_DRIVER_SUIT` is
+  `<agency>-suit-N` (or `root`), and `DRIVER_NAME` the suit's file
+  driver's user, `<agency>-file-driver-suit-N` (or
+  `<agency>-file-driver-root`). A name with no agency is refused, and both
+  the service and `stopped` exit 78 unless `DRIVER_NAME` names a file
+  driver serving `FILE_DRIVER_SUIT`. Moves to is_driver_unit_take_loop
+  ^0.9.0, is_file_request_vocabulary ^0.9.0 and is_flight_director_entries
+  ^0.3.0.
+
 ## 0.14.0
 
 - For r4: decisions are the flight director's, kind

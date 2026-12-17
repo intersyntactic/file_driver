@@ -15,10 +15,11 @@ library;
 import 'dart:io';
 
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
-    show DriverProcessStopped, ServiceResult, UnitRun, fileDriverOf;
+    show DriverProcessStopped, ServiceResult, UnitRun;
+import 'package:is_file_driver/is_file_driver.dart'
+    show fileDriverNameFor, fileDriverServing;
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
-    show DriverName, Kind;
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart' show Kind;
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 
 Future<void> main() async {
@@ -30,12 +31,12 @@ Future<void> main() async {
   final id = setting('INVOCATION_ID');
   final given = setting('SERVICE_RESULT');
   final name = setting('DRIVER_NAME');
-  if (DriverName.parse(name) != fileDriverOf(suit)) {
-    _fail(
-      'DRIVER_NAME is $name; this unit serves $suit\'s files, so it must be '
-      '${fileDriverOf(suit)}',
-    );
-  }
+  final driver =
+      fileDriverServing(suit, name) ??
+      _fail(
+        'DRIVER_NAME is $name; this unit serves ${suit.name}\'s files, so it '
+        'must be ${fileDriverNameFor(suit)}',
+      );
   // The stop is recorded whatever systemd reports: a refused result would
   // leave the run's work waiting for the next run.
   final result =
@@ -48,7 +49,7 @@ Future<void> main() async {
         return ServiceResult.parse('unknown')!;
       }();
   final body = DriverProcessStopped(
-    driver: fileDriverOf(suit),
+    driver: driver.name,
     run: UnitRun.parse(id) ?? _fail('INVOCATION_ID is not a run id ($id)'),
     result: result,
   ).toEntryBody();

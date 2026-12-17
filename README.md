@@ -39,7 +39,7 @@ under that suit's root, and records each outcome itself.
 
 ## How it serves
 
-The unit serves the suit's file driver (`file-driver-suit-N`) through
+The unit serves the suit's file driver (`<agency>-file-driver-suit-N`) through
 is_driver_unit_take_loop. `DRIVER_NAME` must name the suit's own file
 driver, or neither the service nor `stopped` starts, so a unit never takes
 another suit's actions with this suit's files. The run:
@@ -67,9 +67,9 @@ with the same run and systemd's `$SERVICE_RESULT`.
 
 ## What contains it
 
-It runs as a user of its own per suit, `file-driver-suit-N`, in the suit's
+It runs as a user of its own per suit, `<agency>-file-driver-suit-N`, in the suit's
 group. That group is the wall: a read or write reaches what the group can
-and no more. The loop's programs run as `suit-N`, which must be able to
+and no more. The loop's programs run as `<agency>-suit-N`, which must be able to
 write neither a `take` nor an outcome: the logbook's senders table, which
 infra keeps, gives those kinds to the driver's user and must never give them
 to a suit's.
@@ -107,21 +107,24 @@ rather than answer every action `NothingRan` or serve unconfined.
 
 ## Running it
 
-systemd starts `file-driver@suit-N` with its suit's program unit (infra's),
-as `file-driver-suit-N`, with:
+systemd starts `<agency>-file-driver@N` with its suit's program unit
+(infra's): the template carries the agency and the instance is the suit's
+number, or `root` on a one-user box (`<agency>-file-driver@root`). It runs
+as `<agency>-file-driver-suit-N`, with:
 
-- `file-driver-suit-N`'s own group as its primary group, and `suit-N`,
+- `<agency>-file-driver-suit-N`'s own group as its primary group, and `<agency>-suit-N`,
   `readers` and `senders` as supplementary groups, so nothing it makes
   outside the root is the suit's group's;
 - the driver's program (Dart, the package cache it runs from) and its
-  unit's files not writable by `suit-N`;
+  unit's files not writable by `<agency>-suit-N`;
 - `fs.protected_hardlinks` and `fs.protected_symlinks` at 1, so the loop's
   programs can't hard-link a file of the driver's, or plant a link it
   follows in a shared folder such as `/tmp`;
 - `LimitCORE=0`, so a crash leaves no dump of what the driver held;
-- `FILE_DRIVER_SUIT`: `suit-N`;
-- `FILE_DRIVER_ROOT`: the suit's root, its home `/home/suit-N`;
-- `DRIVER_NAME`: `file-driver-suit-N`;
+- `FILE_DRIVER_SUIT`: `<agency>-suit-N`;
+- `FILE_DRIVER_ROOT`: the suit's root, its home `/home/<agency>-suit-N`;
+- `DRIVER_NAME`: `<agency>-file-driver-suit-N`, or `<agency>-file-driver-root`
+  when `FILE_DRIVER_SUIT` is `root` on a one-user box;
 - `LOGBOOK_WRITE_SOCKET` and `LOGBOOK_READ_SOCKET`: the logbook's sockets;
 - `FILE_DRIVER_MAX_BYTES`: optional, the cap above;
 - `UMask=0007` on the program units: the driver and the loop's programs are
