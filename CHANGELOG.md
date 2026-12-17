@@ -10,7 +10,9 @@
   the service and `stopped` exit 78 unless `DRIVER_NAME` names a file
   driver serving `FILE_DRIVER_SUIT`. Moves to is_driver_unit_take_loop
   ^0.9.0, is_file_request_vocabulary ^0.9.0 and is_flight_director_entries
-  ^0.3.0.
+  ^0.4.0 (a sign-in is an account, so the lock takes is_account_vocabulary
+  0.2.0, is_web_request_vocabulary 0.13.0, is_conversation_vocabulary
+  0.14.0 and is_model_vocabulary 0.10.0).
 
 ## 0.14.0
 
