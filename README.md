@@ -107,7 +107,9 @@ rather than answer every action `NothingRan` or serve unconfined.
 
 ## Running it
 
-systemd starts `file-driver@<agency>-suit-N` with its suit's program unit (infra's),
+systemd starts `<agency>-file-driver@N` with its suit's program unit
+(infra's): the template carries the agency and the instance is the suit's
+number, or `root` on a one-user box (`<agency>-file-driver@root`). It runs
 as `<agency>-file-driver-suit-N`, with:
 
 - `<agency>-file-driver-suit-N`'s own group as its primary group, and `<agency>-suit-N`,
