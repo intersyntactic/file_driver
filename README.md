@@ -1,12 +1,18 @@
 # is_file_driver
 
-intersyntactic's file driver. It takes the file actions the airlock allows
-one suit's file driver from the logbook, reads and writes those files under
-that suit's root, and records each outcome itself.
+intersyntactic's file driver. It takes the file actions the flight director
+allows one suit's file driver from the logbook, reads and writes those files
+under that suit's root, and records each outcome itself.
 
-- `read` returns the file's exact text, line endings and byte order mark
+- `read` returns the file's text, line endings and byte order mark
   included. A file that isn't UTF-8 is `NothingRan`, never decoded loosely.
-- `readBytes` returns the file's exact bytes.
+  A noncharacter (U+FDD0 to U+FDEF, or the last two code points of a plane)
+  can't be recorded, so each is read as U+FFFD and the result says
+  `charactersReplaced`; writing that text back would change the file.
+- `readBytes` returns the file's exact bytes, and is the way to read a file
+  exactly.
+- A write through a link to a file whose name holds a noncharacter is
+  `NothingRan`: the name could not be recorded.
 - `write` writes the text as UTF-8, creating the folders it is in, and says
   whether it replaced a file. It writes a new file beside the old one and
   renames it over, so a reader sees the whole old file or the whole new
@@ -39,15 +45,18 @@ driver, or neither the service nor `stopped` starts, so a unit never takes
 another suit's actions with this suit's files. The run:
 
 1. writes `driver-process-serving` naming the driver and its run (systemd's
-   `$INVOCATION_ID`), then reads the airlock's decisions, takes and
-   outcomes;
+   `$INVOCATION_ID`), then reads the flight director's decisions, takes
+   and outcomes. A decision addressed to another driver is skipped from its
+   head alone, without reading the rest;
 2. for each allow to its driver (a read, a read of bytes, or a write), writes
    a `take` naming its user and a nonce made when the process started, and
    carries out exactly what the decision holds, one action at a time, each
    on an isolate of its own, so a slow disk never holds up its watchdog
    ping;
 3. writes `outcome-of-proposed-action` after its take, in the bytes the
-   airlock's own codec writes, retried until the logbook answers.
+   flight director's own codec writes, retried until the logbook answers.
+   An outcome that can't be written as an entry is recorded as the take
+   loop's fallback in its place, so no action is left without one.
 
 A take an earlier run of the unit left without an outcome is finished by the
 next run: a read is read again, a write is recorded as `StoppedPartway` with
@@ -81,7 +90,7 @@ makes the record wrong about their own file. Staging in a folder only the
 driver can write would close it, but a driver that died mid-write would
 then leave a folder the suit couldn't remove.
 
-The airlock refuses a path whose text leaves the root. Within the group's
+The flight director refuses a path whose text leaves the root. Within the group's
 reach, this driver opens every path from a handle on the root and lets the
 kernel resolve it: `openat2` with `RESOLVE_BENEATH` on Linux (5.6 or later),
 `openat` with `O_RESOLVE_BENEATH` on macOS. The kernel follows each link but

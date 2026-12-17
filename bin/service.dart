@@ -1,5 +1,5 @@
 /// Runs one suit's file driver for one run of its unit: it takes the file
-/// actions the airlock allows the suit's file driver (see `FileTakeEntries`).
+/// actions the flight director allows the suit's file driver (see `FileTakeEntries`).
 /// `DRIVER_NAME` must name the suit's own file driver, `file-driver-suit-3`
 /// here, so a unit never takes another suit's actions with this suit's
 /// files:
@@ -32,7 +32,7 @@ import 'dart:io';
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_file_driver/is_file_driver.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart'
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show DriverName, UserId;
 import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart';
 

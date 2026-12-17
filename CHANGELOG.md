@@ -2,12 +2,21 @@
 
 ## 0.14.0
 
-- For r4, where the flight director writes decisions in is_logbook_format
-  0.6 or later: a decision head there ends with an empty line and may list
-  `reads`, which 0.13.2's reader refuses. Moves to is_logbook_client
-  ^0.14.0, is_logbook_format ^0.9.0, is_driver_unit_take_loop ^0.4.0 and
-  is_outcome_vocabulary ^0.4.1. Decisions are still read through
-  is_airlock_api (^0.43.0) until is_flight_director_entries publishes.
+- For r4: decisions are the flight director's, kind
+  `flight-director-decision-on-action`, read through
+  is_flight_director_entries ^0.1.0 in place of is_airlock_api. A decision
+  for another driver is skipped from its head alone. Moves to checked_json
+  ^0.7.5, is_driver_unit_take_loop ^0.6.0, is_logbook_client ^0.16.0,
+  is_logbook_vocabulary ^0.11.0 (in place of is_logbook_format),
+  is_node_vocabulary ^0.1.0 (in place of is_shapes), is_outcome_vocabulary
+  ^0.5.0, is_file_request_vocabulary ^0.7.1 and
+  is_relative_path_vocabulary ^0.2.2.
+- A file read keeps its text with U+FFFD in place of each noncharacter, and
+  the result says `charactersReplaced`; only `readBytes` is exact.
+- A write through a link to a file whose name holds a noncharacter is
+  refused as unrecordable, no longer as outside the root.
+- An outcome that can't be written as an entry is recorded as the take
+  loop's fallback.
 - Grant mode is gone. The service and `stopped` need `DRIVER_NAME`, naming
   the suit's own file driver, and the logbook's `LOGBOOK_WRITE_SOCKET` and
   `LOGBOOK_READ_SOCKET`; without `DRIVER_NAME` both exit 78.
@@ -19,7 +28,7 @@
   0.13.2 wrote.
 - No longer depends on is_driver_version_check or
   is_unix_socket_user_check: `TakeBody`, `TakeNonce` and `UserId` come
-  from is_logbook_format.
+  from is_logbook_vocabulary.
 
 ## 0.13.2
 

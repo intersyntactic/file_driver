@@ -143,7 +143,11 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
         bytes[2] == 0xBF;
     try {
       final text = utf8.decode(bytes);
-      return Ran(ReadText(bom ? '${String.fromCharCode(0xFEFF)}$text' : text));
+      return Ran(
+        ReadText.replacingNonInterchangeCharacters(
+          bom ? '${String.fromCharCode(0xFEFF)}$text' : text,
+        ),
+      );
     } on FormatException {
       return NothingRan('$path is not UTF-8 text');
     }
@@ -292,13 +296,17 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
           throw _Refused('$path is a link to nothing');
         }
         old = through;
-        final real = top.whereBeneath(through)?.value;
-        final slash = real?.lastIndexOf('/') ?? -1;
-        final realName = switch (real) {
-          final real? => NameInFolder.parse(real.substring(slash + 1)),
-          null => null,
+        final real = switch (top.whereBeneath(through)) {
+          Beneath(:final path) => path.value,
+          NotBeneath() => throw LeavesTheFolder(linked),
+          BeneathUnderANameNoPathHolds() => throw _Refused(
+            '$path is a link to a file whose name can\'t be recorded',
+          ),
         };
-        if (real == null || realName == null) throw LeavesTheFolder(linked);
+        final slash = real.lastIndexOf('/');
+        final realName =
+            NameInFolder.parse(real.substring(slash + 1)) ??
+            (throw LeavesTheFolder(linked));
         intoUnder = slash < 0 ? '' : real.substring(0, slash);
         into = top.folderBeneath(RelativePath(intoUnder));
         opened.add(into);

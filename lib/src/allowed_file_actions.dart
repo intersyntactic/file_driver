@@ -2,30 +2,29 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 
-import 'package:is_airlock_api/is_airlock_api.dart'
-    show
-        AirlockDecisionOnAction,
-        AllowedRead,
-        AllowedReadBytes,
-        AllowedWrite,
-        ForThisDriver,
-        NotForThisDriver;
-import 'package:is_airlock_api/is_airlock_api.dart' as airlock show FileDriver;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
     show FileText;
+import 'package:is_flight_director_entries/is_flight_director_entries.dart'
+    show
+        AllowedRead,
+        AllowedReadBytes,
+        AllowedWrite,
+        FlightDirectorDecisionOnAction,
+        ForThisDriver,
+        NotForThisDriver;
 import 'package:is_logbook_client/is_logbook_client.dart'
     show Entry, Subscribed;
-import 'package:is_logbook_format/is_logbook_format.dart'
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show Kind, TakeBody, TakeNonce, UserId;
+import 'package:is_node_vocabulary/is_node_vocabulary.dart' show EntryId;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
-import 'package:is_shapes/is_shapes.dart' show EntryId;
 import 'package:checked_json/checked_json.dart' show JsonValue;
 
 import 'files_under_root.dart';
 
-/// A file action the airlock allowed one suit's file driver, as its
+/// A file action the flight director allowed one suit's file driver, as its
 /// decision entry holds it: what runs, and the proposal its outcome answers.
 sealed class AllowedFileAction {
   const AllowedFileAction._(this.proposed);
@@ -38,24 +37,24 @@ sealed class AllowedFileAction {
   /// that can't be read throws a [FormatException], which the take loop
   /// reports and skips.
   static AllowedFileAction? read(Entry entry, FileDriver driver) {
-    if (entry.kind != Kind.airlockDecisionOnAction) return null;
-    return switch (AirlockDecisionOnAction.readForDriver(
+    if (entry.kind != Kind.flightDirectorDecisionOnAction) return null;
+    return switch (FlightDirectorDecisionOnAction.readForDriver(
       entry.body,
-      airlock.FileDriver(driver.suit),
+      driver,
     )) {
       NotForThisDriver() => null,
       ForThisDriver(
-        entry: AirlockDecisionOnAction(:final proposed),
+        entry: FlightDirectorDecisionOnAction(:final proposed),
         allow: AllowedRead(:final path),
       ) =>
         AllowedFileRead._(proposed, path),
       ForThisDriver(
-        entry: AirlockDecisionOnAction(:final proposed),
+        entry: FlightDirectorDecisionOnAction(:final proposed),
         allow: AllowedReadBytes(:final path),
       ) =>
         AllowedFileReadBytes._(proposed, path),
       ForThisDriver(
-        entry: AirlockDecisionOnAction(:final proposed),
+        entry: FlightDirectorDecisionOnAction(:final proposed),
         allow: AllowedWrite(:final file),
       ) =>
         AllowedFileWrite._(proposed, file),
@@ -119,7 +118,7 @@ final class FileTakeEntries
 
   @override
   Set<Kind> get kinds => {
-    Kind.airlockDecisionOnAction,
+    Kind.flightDirectorDecisionOnAction,
     Kind.take,
     Kind.outcomeOfProposedAction,
   };
@@ -165,8 +164,8 @@ final class FileTakeEntries
 }
 
 /// [action] carried out by [files], its output turned into the JSON its
-/// program's codec writes (`Program.read`, `readBytes`, `write` in
-/// is_airlock_api), which the outcome entry holds.
+/// allow's codec writes (`Allow.outcomeToJson` in
+/// is_flight_director_entries), which the outcome entry holds.
 Future<Outcome<JsonValue>> carryOutAllowed(
   FilesUnderRoot files,
   AllowedFileAction action,

@@ -17,7 +17,8 @@ import 'dart:io';
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show DriverProcessStopped, ServiceResult, UnitRun, fileDriverOf;
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart' show DriverName, Kind;
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
+    show DriverName, Kind;
 import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart';
 
 Future<void> main() async {

@@ -4,14 +4,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart' show JsonValue;
-import 'package:is_airlock_api/is_airlock_api.dart'
-    hide
-        DriverProcessServing,
-        FileDriver,
-        OtherDriverProcessServing,
-        UnitRun,
-        fileDriverOf,
-        outcomeOfProposedActionToJson;
+import 'package:is_action_vocabulary/is_action_vocabulary.dart'
+    show Action, ReadAction, ReadBytesAction, WriteAction;
+import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
+    show ActionProposedByAgentLoop, ProposalOfAction, ProposedForTheModelCall;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_file_driver/is_file_driver.dart'
@@ -27,13 +23,28 @@ import 'package:is_file_driver/is_file_driver.dart'
         carryOutAllowed;
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
     show FileText, Wrote;
+import 'package:is_flight_director_entries/is_flight_director_entries.dart'
+    show
+        Allow,
+        AllowedRead,
+        AllowedReadBytes,
+        AllowedWrite,
+        FlightDirectorDecisionOnAction,
+        ForThisDriver,
+        GrantRead,
+        GrantWrite,
+        NotAProposalToDecide,
+        ProposalToDecide,
+        Refuse;
+import 'package:is_flight_rules/is_flight_rules.dart' show RefusedByRules;
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart'
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show Kind, TakeBody, TakeNonce, UserId;
+import 'package:is_node_vocabulary/is_node_vocabulary.dart'
+    show EntryId, TrajectoryId;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart' show Suit;
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
-import 'package:is_shapes/is_shapes.dart' show EntryId, TrajectoryId;
 import 'package:test/test.dart';
 
 import 'in_memory_logbook.dart';
@@ -49,25 +60,24 @@ final me = UserId.parse(1001)!;
 final someoneElse = UserId.parse(1002)!;
 final pathA = RelativePath('a');
 
-/// The airlock's decision on a proposal to run [program] on [input], made
-/// as the airlock makes it, on a trajectory of [on] (suit-1 by default): a
+/// The flight director's decision on a proposal of [action], made as the
+/// flight director makes it, on a trajectory of [on] (suit-1 by default): a
 /// read or write is allowed, or denied when [deny]. `proposed` is the
-/// proposal's entry id; [seed] makes proposals of one input differ.
-({Uint8List body, EntryId proposed}) decided<I, O extends Object>(
-  Program<I, O> program,
-  I input, {
+/// proposal's entry id; [seed] makes proposals of one action differ.
+({Uint8List body, EntryId proposed}) decided(
+  Action<Object> action, {
   Suit? on,
   bool deny = false,
   String seed = '-',
 }) {
   final stored = utf8.encode(
     '${ActionProposedByAgentLoop.kind}\n${objectOf(seed).hex}\n'
-    '${program.proposal(input, at: ProposedForTheModelCall.at(0))}',
+    '${action.proposal(at: ProposedForTheModelCall.at(0))}',
   );
   final proposal = switch (ProposalToDecide.read(stored, (
     id: trajectory,
     suit: on ?? suit,
-    reply: null,
+    post: null,
   ))) {
     final ProposalToDecide p => p,
     NotAProposalToDecide(:final why) => fail('not a proposal: $why'),
@@ -79,14 +89,22 @@ final pathA = RelativePath('a');
     modelDriverOf: (_) => null,
     onRead: (_) => deny ? refused : const GrantRead(by: null),
     onWrite: (_) => deny ? refused : const GrantWrite(by: null),
-    onStart: (_) => refused,
+    onRun: (_) => refused,
     onWebRequests: (_) => refused,
     onFetch: (_) => refused,
     onModelCall: (_) => refused,
-    onReply: (_) => refused,
+    onPost: (_) => refused,
   );
   return (body: decision.toEntryBody(), proposed: proposal.id);
 }
+
+/// The allow in [body], a decision addressed to this suit's driver, as the
+/// flight director's codec for its outcome sees it.
+A allowIn<A extends Allow<Object>>(Uint8List body) =>
+    switch (FlightDirectorDecisionOnAction.readForDriver(body, driver)) {
+      ForThisDriver(:final A allow) => allow,
+      final other => fail('not an allow of $A to $driver: $other'),
+    };
 
 /// An entry as the logbook hands it over: header, then [body].
 Entry entryOf(Kind kind, List<int> body, {ObjectId? previous}) {
@@ -104,7 +122,7 @@ Entry entryOf(Kind kind, List<int> body, {ObjectId? previous}) {
 }
 
 Entry decisionEntry(Uint8List body) =>
-    entryOf(Kind.airlockDecisionOnAction, body);
+    entryOf(Kind.flightDirectorDecisionOnAction, body);
 
 final entries = FileTakeEntries(driver: driver, run: run, user: me);
 
@@ -122,9 +140,9 @@ void main() {
   group('AllowedFileAction.read', () {
     test('reads each file allow to its suit\'s driver, with the proposal it '
         'answers', () {
-      final read = decided(Program.read, pathA);
-      final bytes = decided(Program.readBytes, pathA);
-      final write = decided(Program.write, FileText(pathA, 'x'));
+      final read = decided(ReadAction(pathA));
+      final bytes = decided(ReadBytesAction(pathA));
+      final write = decided(WriteAction(FileText(pathA, 'x')));
       expect(
         AllowedFileAction.read(decisionEntry(read.body), driver),
         isA<AllowedFileRead>()
@@ -148,12 +166,8 @@ void main() {
 
     test('skips a deny, another suit\'s allow, and an entry that is no '
         'decision', () {
-      final denied = decided(Program.read, pathA, deny: true);
-      final theirs = decided(
-        Program.write,
-        FileText(pathA, 'x'),
-        on: otherSuit,
-      );
+      final denied = decided(ReadAction(pathA), deny: true);
+      final theirs = decided(WriteAction(FileText(pathA, 'x')), on: otherSuit);
       expect(
         AllowedFileAction.read(decisionEntry(denied.body), driver),
         isNull,
@@ -181,10 +195,34 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test('skips a decision for another suit\'s driver from its head alone, '
+        'without reading the rest', () {
+      // The head ends at the first empty line; what follows is replaced
+      // with text no decision reader accepts.
+      Uint8List withBrokenRest(Uint8List body) {
+        final text = utf8.decode(body);
+        final headEnds = text.indexOf('\n\n') + 2;
+        expect(headEnds, greaterThan(1), reason: 'a head ending in a blank');
+        return utf8.encode('${text.substring(0, headEnds)}not json\n');
+      }
+
+      final theirs = withBrokenRest(
+        decided(WriteAction(FileText(pathA, 'x')), on: otherSuit).body,
+      );
+      final mine = withBrokenRest(
+        decided(WriteAction(FileText(pathA, 'x'))).body,
+      );
+      expect(AllowedFileAction.read(decisionEntry(theirs), driver), isNull);
+      expect(
+        () => AllowedFileAction.read(decisionEntry(mine), driver),
+        throwsFormatException,
+      );
+    });
   });
 
   group('FileTakeEntries', () {
-    test('serving names its driver and run, in the airlock\'s body', () {
+    test('serving names its driver and run, in the take loop\'s body', () {
       final (:kind, :body) = entries.serving;
       expect(kind, Kind.driverProcessServing);
       final serving = DriverProcessServing.fromEntryBody(body);
@@ -208,7 +246,7 @@ void main() {
         isNull,
       );
       expect(
-        entries.readTake(decisionEntry(decided(Program.read, pathA).body)),
+        entries.readTake(decisionEntry(decided(ReadAction(pathA)).body)),
         isNull,
       );
     });
@@ -217,50 +255,60 @@ void main() {
       AllowedFileAction actionOf(Uint8List body) =>
           AllowedFileAction.read(decisionEntry(body), driver)!;
       expect(
-        entries.onlyReads(actionOf(decided(Program.read, pathA).body)),
+        entries.onlyReads(actionOf(decided(ReadAction(pathA)).body)),
         isTrue,
       );
       expect(
-        entries.onlyReads(actionOf(decided(Program.readBytes, pathA).body)),
+        entries.onlyReads(actionOf(decided(ReadBytesAction(pathA)).body)),
         isTrue,
       );
       expect(
         entries.onlyReads(
-          actionOf(decided(Program.write, FileText(pathA, 'x')).body),
+          actionOf(decided(WriteAction(FileText(pathA, 'x'))).body),
         ),
         isFalse,
       );
     });
 
-    test('an outcome holds exactly what the airlock\'s codec writes for each '
-        'program', () async {
-      // The airlock's side runs each action on a twin root, so both see the
+    test('an outcome holds exactly what the flight director\'s codec writes '
+        'for each allow', () async {
+      // The codec's side runs each action on a twin root, so both see the
       // same files: a write run twice on one root would answer "replaced".
       final twinRoot = Directory.systemTemp.createTempSync('twin');
       addTearDown(() => twinRoot.deleteSync(recursive: true));
       final twin = FilesUnderRoot(twinRoot);
       final write = FileText(pathA, 'x');
       final outside = RelativePath('../a');
-      for (final (body, airlockJson)
-          in <(Uint8List, Future<Object?> Function())>[
-            (
-              decided(Program.write, write).body,
-              () async => Program.write.outcomeToJson(await twin.write(write)),
-            ),
-            (
-              decided(Program.read, pathA).body,
-              () async => Program.read.outcomeToJson(await twin.read(pathA)),
-            ),
-            (
-              decided(Program.readBytes, pathA).body,
-              () async =>
-                  Program.readBytes.outcomeToJson(await twin.readBytes(pathA)),
-            ),
-            (
-              decided(Program.read, outside, seed: 'outside').body,
-              () async => Program.read.outcomeToJson(await twin.read(outside)),
-            ),
-          ]) {
+      final writing = decided(WriteAction(write)).body;
+      final reading = decided(ReadAction(pathA)).body;
+      final readingBytes = decided(ReadBytesAction(pathA)).body;
+      final readingOutside = decided(ReadAction(outside), seed: 'outside').body;
+      for (final (body, codecJson) in <(Uint8List, Future<Object?> Function())>[
+        (
+          writing,
+          () async =>
+              allowIn<AllowedWrite>(writing)
+                  .outcomeToJson(await twin.write(write)),
+        ),
+        (
+          reading,
+          () async =>
+              allowIn<AllowedRead>(reading)
+                  .outcomeToJson(await twin.read(pathA)),
+        ),
+        (
+          readingBytes,
+          () async =>
+              allowIn<AllowedReadBytes>(readingBytes)
+                  .outcomeToJson(await twin.readBytes(pathA)),
+        ),
+        (
+          readingOutside,
+          () async =>
+              allowIn<AllowedRead>(readingOutside)
+                  .outcomeToJson(await twin.read(outside)),
+        ),
+      ]) {
         final action = AllowedFileAction.read(decisionEntry(body), driver)!;
         final ours = entries.outcome(
           action,
@@ -270,18 +318,16 @@ void main() {
         expect(
           utf8.decode(ours.body),
           jsonEncode(
-            outcomeOfProposedActionToJson(action.proposed, await airlockJson()),
+            outcomeOfProposedActionToJson(action.proposed, await codecJson()),
           ),
         );
       }
     });
 
-    test('a write that stopped partway holds what the airlock\'s codec writes, '
-        'with done known and unknown', () {
-      final action = AllowedFileAction.read(
-        decisionEntry(decided(Program.write, FileText(pathA, 'x')).body),
-        driver,
-      )!;
+    test('a write that stopped partway holds what the flight director\'s codec '
+        'writes, with done known and unknown', () {
+      final body = decided(WriteAction(FileText(pathA, 'x'))).body;
+      final action = AllowedFileAction.read(decisionEntry(body), driver)!;
       for (final done in const [Wrote(replaced: true), null]) {
         final ours = entries.outcome(
           action,
@@ -292,9 +338,8 @@ void main() {
           jsonEncode(
             outcomeOfProposedActionToJson(
               action.proposed,
-              Program.write.outcomeToJson(
-                StoppedPartway(why: 'stopped', done: done),
-              ),
+              allowIn<AllowedWrite>(body)
+                  .outcomeToJson(StoppedPartway(why: 'stopped', done: done)),
             ),
           ),
         );
@@ -302,7 +347,7 @@ void main() {
     });
 
     test('a write that cannot remove what it built is carried out as '
-        'stopped partway, as the airlock\'s codec writes it', () async {
+        'stopped partway, as the flight director\'s codec writes it', () async {
       // Leaves a stray file in the folder the write staged, then fails, so
       // the folder is not empty and cannot be removed.
       final leaving = FilesUnderRoot(
@@ -313,12 +358,10 @@ void main() {
           throw const FileSystemException('disk full');
         },
       );
-      final action = AllowedFileAction.read(
-        decisionEntry(
-          decided(Program.write, FileText(RelativePath('new/x.txt'), 'x')).body,
-        ),
-        driver,
-      )!;
+      final body = decided(
+        WriteAction(FileText(RelativePath('new/x.txt'), 'x')),
+      ).body;
+      final action = AllowedFileAction.read(decisionEntry(body), driver)!;
       final outcome = await carryOutAllowed(leaving, action);
       final why = switch (outcome) {
         StoppedPartway(:final why, done: null) => why,
@@ -330,9 +373,8 @@ void main() {
         jsonEncode(
           outcomeOfProposedActionToJson(
             action.proposed,
-            Program.write.outcomeToJson(
-              StoppedPartway<Wrote>(why: why, done: null),
-            ),
+            allowIn<AllowedWrite>(body)
+                .outcomeToJson(StoppedPartway<Wrote>(why: why, done: null)),
           ),
         ),
       );
@@ -341,7 +383,7 @@ void main() {
 
   group('OneFileActionAtATime', () {
     final action = AllowedFileAction.read(
-      decisionEntry(decided(Program.read, pathA).body),
+      decisionEntry(decided(ReadAction(pathA)).body),
       driver,
     )!;
 
@@ -422,7 +464,7 @@ void main() {
     test('the action in hand finishes; one still waiting answers NothingRan, '
         'and is never carried out', () async {
       final action = AllowedFileAction.read(
-        decisionEntry(decided(Program.write, FileText(pathA, 'x')).body),
+        decisionEntry(decided(WriteAction(FileText(pathA, 'x'))).body),
         driver,
       )!;
       final finish = Completer<void>();
@@ -534,11 +576,13 @@ void main() {
 
     tearDown(() => loop.close());
 
-    Future<ObjectId> allow(Uint8List body) async =>
-        switch (await logbook.write(Kind.airlockDecisionOnAction, body)) {
-          Written(:final entry) => entry,
-          final other => throw StateError('$other'),
-        };
+    Future<ObjectId> allow(Uint8List body) async => switch (await logbook.write(
+      Kind.flightDirectorDecisionOnAction,
+      body,
+    )) {
+      Written(:final entry) => entry,
+      final other => throw StateError('$other'),
+    };
 
     Future<void> until(bool Function() done) async {
       for (var i = 0; i < 500 && !done(); i++) {
@@ -553,7 +597,7 @@ void main() {
 
     test('serves, takes an allow to its suit, writes the file and records '
         'the outcome after its take', () async {
-      final write = decided(Program.write, FileText(pathA, 'hello'));
+      final write = decided(WriteAction(FileText(pathA, 'hello')));
       final decision = await allow(write.body);
       unawaited(loop.run());
       await until(() => logbook.of(Kind.outcomeOfProposedAction).isNotEmpty);
@@ -577,9 +621,9 @@ void main() {
 
     test('leaves another suit\'s allow alone', () async {
       await allow(
-        decided(Program.write, FileText(pathA, 'theirs'), on: otherSuit).body,
+        decided(WriteAction(FileText(pathA, 'theirs')), on: otherSuit).body,
       );
-      final mine = decided(Program.read, pathA, seed: 'mine');
+      final mine = decided(ReadAction(pathA), seed: 'mine');
       await allow(mine.body);
       unawaited(loop.run());
       await until(() => logbook.of(Kind.outcomeOfProposedAction).isNotEmpty);
@@ -597,7 +641,7 @@ void main() {
     test('a write an earlier process took is recorded as maybe run, and '
         'never written again', () async {
       final decision = await allow(
-        decided(Program.write, FileText(pathA, 'again')).body,
+        decided(WriteAction(FileText(pathA, 'again'))).body,
       );
       await logbook.write(
         Kind.take,
@@ -614,7 +658,7 @@ void main() {
 
     test('a read an earlier process took is read again', () async {
       File('${root.path}/a').writeAsStringSync('there');
-      final decision = await allow(decided(Program.read, pathA).body);
+      final decision = await allow(decided(ReadAction(pathA)).body);
       await logbook.write(
         Kind.take,
         TakeBody(me, TakeNonce.generate()).encode(),
@@ -624,7 +668,64 @@ void main() {
       await until(() => logbook.of(Kind.outcomeOfProposedAction).isNotEmpty);
       final result = resultOf(logbook.of(Kind.outcomeOfProposedAction).single);
       expect(result['kind'], 'ran');
-      expect(result['output'], {'kind': 'text', 'text': 'there'});
+      expect(result['output'], {
+        'charactersReplaced': false,
+        'kind': 'text',
+        'text': 'there',
+      });
+    });
+
+    test(
+      'a file holding U+FDD0 is read with U+FFFD in its place and flagged, '
+      'its outcome is recorded, and the loop goes on to the next action',
+      () async {
+        File('${root.path}/a')
+            .writeAsBytesSync(utf8.encode('before\u{FDD0}after'));
+        await allow(decided(ReadAction(pathA), seed: 'noncharacter').body);
+        await allow(
+          decided(WriteAction(FileText(RelativePath('b'), 'next'))).body,
+        );
+        unawaited(loop.run());
+        await until(() => logbook.of(Kind.outcomeOfProposedAction).length == 2);
+        final [read, write] = logbook.of(Kind.outcomeOfProposedAction);
+        expect(resultOf(read)['kind'], 'ran');
+        expect(resultOf(read)['output'], {
+          'charactersReplaced': true,
+          'kind': 'text',
+          'text': 'before\u{FFFD}after',
+        });
+        expect(resultOf(write)['kind'], 'ran');
+        expect(File('${root.path}/b').readAsStringSync(), 'next');
+        expect(problems, isEmpty);
+      },
+    );
+
+    test('an outcome that can\'t be encoded fails as an Exception, so the '
+        'take loop records its fallback in its place', () async {
+      final action = AllowedFileAction.read(
+        decisionEntry(decided(ReadAction(pathA)).body),
+        driver,
+      )!;
+      const unencodable = NothingRan('no \u{FDD0} here');
+      expect(
+        () => entries.outcome(action, unencodable),
+        throwsA(isA<Exception>()),
+      );
+      final failing = DriverUnitTakeLoop<AllowedFileAction, JsonValue>(
+        entries: entries,
+        subscribe: logbook.subscribe,
+        write: logbook.write,
+        perform: (_) async => unencodable,
+        onProblem: problems.add,
+      );
+      addTearDown(failing.close);
+      await allow(decided(ReadAction(pathA)).body);
+      unawaited(failing.run());
+      await until(() => logbook.of(Kind.outcomeOfProposedAction).isNotEmpty);
+      final result = resultOf(logbook.of(Kind.outcomeOfProposedAction).single);
+      expect(result['kind'], 'nothingRan');
+      expect(result['why'], unencodableNothingRan.why);
+      expect(problems, [isA<OutcomeUnencodable>()]);
     });
   });
 }

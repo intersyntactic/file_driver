@@ -504,6 +504,24 @@ void main() {
       expect(FileSystemEntity.isLinkSync('${root.path}/alias.txt'), isTrue);
       expect(File('${root.path}/real.txt').readAsStringSync(), 'new');
     });
+
+    test(
+      'a write through a link to a file whose name holds a noncharacter '
+      'is refused as unrecordable, not as outside the root',
+      () async {
+        const name = 'odd\u{FDD0}.txt';
+        File('${root.path}/$name').writeAsStringSync('old');
+        Link('${root.path}/alias.txt').createSync(name);
+        final why = nothingRan(
+          await files.write(FileText(RelativePath('alias.txt'), 'new')),
+        );
+        expect(why, contains('whose name can\'t be recorded'));
+        expect(why, isNot(contains('outside')));
+        expect(File('${root.path}/$name').readAsStringSync(), 'old');
+      },
+      // APFS refuses such a name outright (EILSEQ), so only Linux has one.
+      skip: Platform.isMacOS ? 'macOS can\'t make the file' : false,
+    );
   });
 
   test(

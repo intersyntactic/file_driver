@@ -72,6 +72,29 @@ final class NameInFolder {
   String toString() => value;
 }
 
+/// Where an open file really is, seen from an [OpenFolder].
+sealed class WhereBeneath {
+  const WhereBeneath();
+}
+
+/// Beneath the folder, at [path].
+final class Beneath extends WhereBeneath {
+  const Beneath(this.path);
+
+  final RelativePath path;
+}
+
+/// Not beneath the folder.
+final class NotBeneath extends WhereBeneath {
+  const NotBeneath();
+}
+
+/// Beneath the folder, under a name no [RelativePath] holds, such as one with
+/// a noncharacter, which could not be recorded.
+final class BeneathUnderANameNoPathHolds extends WhereBeneath {
+  const BeneathUnderANameNoPathHolds();
+}
+
 /// A folder this process holds open. Paths opened from it are resolved by
 /// the kernel, which follows links but refuses any step above the folder, so
 /// no link swapped in between a check and an open can lead out.
@@ -198,14 +221,15 @@ final class OpenFolder {
     }),
   );
 
-  /// Where [file] really is, beneath this folder, links resolved; null when
-  /// it is not beneath it.
-  RelativePath? whereBeneath(OpenFile file) {
+  /// Where [file] really is, seen from this folder, links resolved.
+  WhereBeneath whereBeneath(OpenFile file) {
     final folder = '${_realPath(_descriptor)}/';
     final real = _realPath(file._descriptor);
-    return real.startsWith(folder)
-        ? RelativePath.parse(real.substring(folder.length))
-        : null;
+    if (!real.startsWith(folder)) return const NotBeneath();
+    return switch (RelativePath.parse(real.substring(folder.length))) {
+      final path? => Beneath(path),
+      null => const BeneathUnderANameNoPathHolds(),
+    };
   }
 
   /// This folder's group.
