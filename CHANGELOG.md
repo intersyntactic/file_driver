@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.14.0
+
+- For r4: decisions are the flight director's, kind
+  `flight-director-decision-on-action`, read through
+  is_flight_director_entries ^0.2.0 in place of is_airlock_api. A decision
+  for another driver is skipped from its head alone. Moves to checked_json
+  ^0.7.6, is_driver_unit_take_loop ^0.8.0, is_logbook_client ^0.16.0,
+  is_logbook_vocabulary ^0.11.0 (in place of is_logbook_format),
+  is_node_vocabulary ^0.1.0 (in place of is_shapes), is_outcome_vocabulary
+  ^0.5.0, is_file_request_vocabulary ^0.8.0,
+  is_relative_path_vocabulary ^0.2.2 and is_trajectory_os_user_vocabulary
+  ^0.3.0 (in place of is_pool_user_vocabulary).
+- A file read keeps its text with U+FFFD in place of each noncharacter, and
+  the result says `charactersReplaced`; only `readBytes` is exact.
+- A write through a link to a file whose name holds a noncharacter is
+  refused as unrecordable, no longer as outside the root.
+- An outcome that can't be written as an entry is recorded as the take
+  loop's fallback.
+- Grant mode is gone. The service and `stopped` need `DRIVER_NAME`, naming
+  the suit's own file driver, and the logbook's `LOGBOOK_WRITE_SOCKET` and
+  `LOGBOOK_READ_SOCKET`; without `DRIVER_NAME` both exit 78.
+  `FILE_DRIVER_LOGBOOK_WRITE_SOCKET` and `FILE_DRIVER_LOGBOOK_READ_SOCKET`
+  are no longer read. `FileDriver` (the grant server), `outcomeOfGrant`
+  and the grant kinds are removed.
+- `NothingRan` and `StoppedPartway` that the driver passes on keep
+  `whatWouldFixIt`. The driver never sets it, so what it writes is what
+  0.13.2 wrote.
+- No longer depends on is_driver_version_check or
+  is_unix_socket_user_check: `TakeBody`, `TakeNonce` and `UserId` come
+  from is_logbook_vocabulary.
+
 ## 0.13.2
 
 - Locked to the checked_json 0.6 window's amended list (r2, frozen 19:14

@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart' show Kind;
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart' show Kind;
 
 /// A logbook in memory, keeping the rules the driver relies on: an entry is
 /// its bytes, so the same bytes again are [AlreadyRecorded]; an entry naming

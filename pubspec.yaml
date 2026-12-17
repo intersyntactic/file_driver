@@ -1,28 +1,30 @@
 name: is_file_driver
 description: >-
-  intersyntactic's file driver: takes one suit's file grants from the
-  logbook, carries them out under that suit's root, and records each outcome.
-version: 0.13.2
+  intersyntactic's file driver: takes the file actions the flight director
+  allows one suit's file driver from the logbook, carries them out under
+  that suit's root, and records each outcome.
+version: 0.14.0
 repository: https://github.com/intersyntactic/file_driver
 
 environment:
-  sdk: ^3.13.0
+  sdk: ^3.14.0
 
 dependencies:
-  checked_json: ^0.6.0
+  checked_json: ^0.7.6
   ffi: ^2.2.0
-  is_airlock_api: ^0.39.0
-  is_content_id: ^0.2.0
-  is_driver_unit_take_loop: ^0.3.0
-  is_driver_version_check: ^0.5.0
-  is_file_request_vocabulary: ^0.6.0
-  is_logbook_client: ^0.12.0
-  is_logbook_format: ^0.5.2
-  is_outcome_vocabulary: ^0.3.0
-  is_pool_user_vocabulary: ^0.2.0
-  is_relative_path_vocabulary: ^0.2.1
-  is_shapes: ^0.8.0
-  is_unix_socket_user_check: ^0.2.1
+  is_driver_unit_take_loop: ^0.8.0
+  is_file_request_vocabulary: ^0.8.0
+  is_flight_director_entries: ^0.2.0
+  is_logbook_client: ^0.16.0
+  is_logbook_vocabulary: ^0.11.0
+  is_node_vocabulary: ^0.1.0
+  is_outcome_vocabulary: ^0.5.0
+  is_relative_path_vocabulary: ^0.2.2
+  is_trajectory_os_user_vocabulary: ^0.3.0
 dev_dependencies:
+  is_action_vocabulary: ^0.2.0
+  is_agent_loop_entries: ^0.2.0
+  is_content_id: ^0.2.1
+  is_flight_rules: ^0.29.0
   lints: ^6.1.0
-  test: ^1.25.0
+  test: ^1.34.0

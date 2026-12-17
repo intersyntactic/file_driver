@@ -2,36 +2,29 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 
-import 'package:is_airlock_api/is_airlock_api.dart'
+import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
+import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
+    show FileText;
+import 'package:is_flight_director_entries/is_flight_director_entries.dart'
     show
-        AirlockDecisionOnAction,
         AllowedRead,
         AllowedReadBytes,
         AllowedWrite,
+        FlightDirectorDecisionOnAction,
         ForThisDriver,
-        NotForThisDriver,
-        OtherDriverProcessServing,
-        UnitRun,
-        outcomeOfProposedActionToJson;
-import 'package:is_airlock_api/is_airlock_api.dart' as airlock show FileDriver;
-import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
-import 'package:is_driver_version_check/is_driver_version_check.dart'
-    show TakeBody, TakeNonce;
-import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
-    show FileText;
+        NotForThisDriver;
 import 'package:is_logbook_client/is_logbook_client.dart'
     show Entry, Subscribed;
-import 'package:is_logbook_format/is_logbook_format.dart' show Kind;
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
+    show Kind, TakeBody, TakeNonce, UserId;
+import 'package:is_node_vocabulary/is_node_vocabulary.dart' show EntryId;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
-import 'package:is_shapes/is_shapes.dart' show EntryId;
 import 'package:checked_json/checked_json.dart' show JsonValue;
-import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart'
-    show UserId;
 
 import 'files_under_root.dart';
 
-/// A file action the airlock allowed one suit's file driver, as its
+/// A file action the flight director allowed one suit's file driver, as its
 /// decision entry holds it: what runs, and the proposal its outcome answers.
 sealed class AllowedFileAction {
   const AllowedFileAction._(this.proposed);
@@ -43,22 +36,25 @@ sealed class AllowedFileAction {
   /// a decision, or is a deny or an allow to another driver. A decision
   /// that can't be read throws a [FormatException], which the take loop
   /// reports and skips.
-  static AllowedFileAction? read(Entry entry, airlock.FileDriver driver) {
-    if (entry.kind != Kind.airlockDecisionOnAction) return null;
-    return switch (AirlockDecisionOnAction.readForDriver(entry.body, driver)) {
+  static AllowedFileAction? read(Entry entry, FileDriver driver) {
+    if (entry.kind != Kind.flightDirectorDecisionOnAction) return null;
+    return switch (FlightDirectorDecisionOnAction.readForDriver(
+      entry.body,
+      driver,
+    )) {
       NotForThisDriver() => null,
       ForThisDriver(
-        entry: AirlockDecisionOnAction(:final proposed),
+        entry: FlightDirectorDecisionOnAction(:final proposed),
         allow: AllowedRead(:final path),
       ) =>
         AllowedFileRead._(proposed, path),
       ForThisDriver(
-        entry: AirlockDecisionOnAction(:final proposed),
+        entry: FlightDirectorDecisionOnAction(:final proposed),
         allow: AllowedReadBytes(:final path),
       ) =>
         AllowedFileReadBytes._(proposed, path),
       ForThisDriver(
-        entry: AirlockDecisionOnAction(:final proposed),
+        entry: FlightDirectorDecisionOnAction(:final proposed),
         allow: AllowedWrite(:final file),
       ) =>
         AllowedFileWrite._(proposed, file),
@@ -96,7 +92,7 @@ final class AllowedFileWrite extends AllowedFileAction {
 /// process: [run] of a unit of [driver], running as [user]. It reads only
 /// allows to [driver], so a unit takes only its own suit's file actions.
 ///
-/// An outcome's output is carried as the JSON its program's codec writes
+/// An outcome's output is carried as the JSON its allow's codec writes
 /// ([carryOutAllowed]), so one entry type serves all three actions.
 final class FileTakeEntries
     implements ReadsAndWritesTakeEntries<AllowedFileAction, JsonValue> {
@@ -109,7 +105,7 @@ final class FileTakeEntries
          run,
        )!; // a file driver is no program driver
 
-  final airlock.FileDriver driver;
+  final FileDriver driver;
 
   /// The user this process runs as, which every take names.
   final UserId user;
@@ -122,7 +118,7 @@ final class FileTakeEntries
 
   @override
   Set<Kind> get kinds => {
-    Kind.airlockDecisionOnAction,
+    Kind.flightDirectorDecisionOnAction,
     Kind.take,
     Kind.outcomeOfProposedAction,
   };
@@ -168,8 +164,8 @@ final class FileTakeEntries
 }
 
 /// [action] carried out by [files], its output turned into the JSON its
-/// program's codec writes (`Program.read`, `readBytes`, `write` in
-/// is_airlock_api), which the outcome entry holds.
+/// allow's codec writes (`Allow.outcomeToJson` in
+/// is_flight_director_entries), which the outcome entry holds.
 Future<Outcome<JsonValue>> carryOutAllowed(
   FilesUnderRoot files,
   AllowedFileAction action,
@@ -193,11 +189,13 @@ Outcome<JsonValue> _outputAsJson<O extends Object>(
   JsonValue Function(O output) toJson,
 ) => switch (outcome) {
   Ran(:final output) => Ran(toJson(output)),
-  NothingRan(:final why) => NothingRan(why),
-  StoppedPartway(:final why, :final done) => StoppedPartway(
-    why: why,
-    done: done == null ? null : toJson(done),
-  ),
+  final NothingRan nothing => nothing,
+  StoppedPartway(:final why, :final done, :final whatWouldFixIt) =>
+    StoppedPartway(
+      why: why,
+      done: done == null ? null : toJson(done),
+      whatWouldFixIt: whatWouldFixIt,
+    ),
 };
 
 /// [carryOutAllowed] worked out on an isolate of its own, so a slow kernel
@@ -276,7 +274,7 @@ final class OneFileActionAtATime {
 /// the logbook answers it, and each subscription until it first delivers
 /// (its backlog ends with `CaughtUp`, so a live logbook always delivers).
 /// A logbook that takes a call and never answers then lets systemd stop the
-/// driver, as the grant path's own timing does.
+/// driver.
 final class LogbookCallsInHand {
   /// [elapsed] as [OneFileActionAtATime] takes it.
   LogbookCallsInHand({Duration Function()? elapsed})

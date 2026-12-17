@@ -44,13 +44,10 @@ void main() {
     }
   });
 
-  test('refuses the grant way\'s sockets beside DRIVER_NAME', () async {
-    final r = await start({
-      'DRIVER_NAME': 'file-driver-suit-1',
-      'FILE_DRIVER_LOGBOOK_WRITE_SOCKET': '${root.path}/old.sock',
-    });
+  test('refuses to start without DRIVER_NAME', () async {
+    final r = await start({});
     expect(r.exitCode, 78, reason: '${r.stderr}');
-    expect('${r.stderr}', contains('a unit names one way'));
+    expect('${r.stderr}', contains('DRIVER_NAME is not set'));
   });
 
   test('refuses to start without its run\'s id', () async {
@@ -71,16 +68,11 @@ void main() {
     expect('${r.stderr}', contains('must be file-driver-suit-1'));
   });
 
-  test(
-    'the stop hook refuses the grant way\'s sockets beside DRIVER_NAME',
-    () async {
-      final r = await start({
-        'DRIVER_NAME': 'file-driver-suit-1',
-        'SERVICE_RESULT': 'success',
-        'FILE_DRIVER_LOGBOOK_READ_SOCKET': '${root.path}/old.sock',
-      }, program: 'bin/stopped.dart');
-      expect(r.exitCode, 78, reason: '${r.stderr}');
-      expect('${r.stderr}', contains('a unit names one way'));
-    },
-  );
+  test('the stop hook refuses to start without DRIVER_NAME', () async {
+    final r = await start({
+      'SERVICE_RESULT': 'success',
+    }, program: 'bin/stopped.dart');
+    expect(r.exitCode, 78, reason: '${r.stderr}');
+    expect('${r.stderr}', contains('DRIVER_NAME is not set'));
+  });
 }
