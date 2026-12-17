@@ -42,16 +42,17 @@ import 'package:is_node_vocabulary/is_node_vocabulary.dart'
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
-    show Suit;
+    show Agency, FileDriverUser, NumberedSuit;
 import 'package:test/test.dart';
 
 import 'in_memory_logbook.dart';
 
 ObjectId objectOf(String seed) => ObjectId.of(utf8.encode(seed));
 
-final suit = Suit.parse('suit-1')!;
-final otherSuit = Suit.parse('suit-2')!;
-final driver = FileDriver(suit);
+final agency = Agency.parse('test')!;
+final suit = NumberedSuit.of(agency, 1)!;
+final otherSuit = NumberedSuit.of(agency, 2)!;
+final driver = FileDriver(FileDriverUser.of(suit));
 final trajectory = TrajectoryId.parse(objectOf('trajectory').hex)!;
 final run = UnitRun.parse('0123456789abcdef0123456789abcdef')!;
 final me = UserId.parse(1001)!;
@@ -64,7 +65,7 @@ final pathA = RelativePath('a');
 /// proposal's entry id; [seed] makes proposals of one action differ.
 ({Uint8List body, EntryId proposed}) decided(
   Action<Object> action, {
-  Suit? on,
+  NumberedSuit? on,
   bool deny = false,
   String seed = '-',
 }) {
@@ -72,7 +73,7 @@ final pathA = RelativePath('a');
     '${ActionProposedByAgentLoop.kind}\n${objectOf(seed).hex}\n'
     '${action.proposal(at: ProposedForTheModelCall.at(0))}',
   );
-  final to = FileDriver(on ?? suit);
+  final to = FileDriver(FileDriverUser.of(on ?? suit));
   final validUntil = DateTime.utc(2099);
   final Decision decision = deny
       ? Deny.of(action, const RefusedByRules('not in these tests'), [])
