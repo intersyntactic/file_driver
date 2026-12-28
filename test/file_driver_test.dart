@@ -174,6 +174,31 @@ void main() {
       );
     });
 
+    test(
+      'a write through a link to a file it may write but not read: written on '
+      'Linux; on macOS, which has to read a file to find it, refused',
+      () async {
+        final file = File('${root.path}/drop.txt')..writeAsStringSync('old');
+        expect(Process.runSync('chmod', ['0222', file.path]).exitCode, 0);
+        Link('${root.path}/alias').createSync('drop.txt');
+        final outcome = await files.write(FileText(RelativePath('alias'), 'x'));
+        expect(Link('${root.path}/alias').targetSync(), 'drop.txt');
+        expect(Process.runSync('chmod', ['0644', file.path]).exitCode, 0);
+        if (Platform.isMacOS) {
+          expect(
+            nothingRan(outcome),
+            'alias is a link to a file that could not be found again under the '
+            'root',
+          );
+          expect(file.readAsStringSync(), 'old');
+        } else {
+          expect(outcome, isA<Ran<Wrote>>());
+          expect(file.readAsStringSync(), 'x');
+        }
+      },
+      skip: uid == 0,
+    );
+
     test('a link loop is refused, not thrown', () async {
       Link('${root.path}/loop').createSync('loop');
       nothingRan(await files.read(RelativePath('loop')));

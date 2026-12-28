@@ -306,9 +306,12 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
         old = through;
         final real = switch (top.whereBeneath(through)) {
           Beneath(:final path) => path.value,
-          // It opened beneath the root, so its name went stale since.
+          // It opened beneath the root, but its name there no longer opens
+          // to it: moved or removed since, or the check itself could not
+          // open it, as macOS can't a file it may write but not read.
           NotBeneath() => throw _Refused(
-            '$path is a link whose file was moved or removed meanwhile',
+            '$path is a link to a file that could not be found again under '
+            'the root',
           ),
           UnderANameNoPathHolds() => throw _Refused(
             '$path is a link to a file whose name can\'t be recorded',

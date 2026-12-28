@@ -16,8 +16,10 @@
   is_folder_held_open ^0.2.0, where this package had its own copy. A folder
   or file closed twice, or used once closed, is now a `StateError` rather
   than a call on another file's descriptor.
-- A write through a link whose file was moved or removed since it was opened
-  says so, where some said the path was outside the root.
+- A write through a link whose file can't be found again under the root,
+  such as one moved or removed since it was opened, says so, where some said
+  the path was outside the root. On macOS, that includes a file the driver
+  may write but not read.
 
 ## 0.15.0
 
