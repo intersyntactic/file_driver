@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
+import 'package:is_driver_vocabulary/is_driver_vocabulary.dart' show FileDriver;
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
     show FileText;
 import 'package:is_flight_director_entries/is_flight_director_entries.dart'

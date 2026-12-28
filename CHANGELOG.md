@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.16.0
+
+- **Breaking:** `FileTakeEntries`, `AllowedFileAction.read` and
+  `fileDriverServing` take or return is_driver_vocabulary's `FileDriver`,
+  where is_driver_unit_take_loop had it. Moves to is_driver_unit_take_loop
+  ^0.11.0, is_flight_director_entries ^0.6.0, is_file_request_vocabulary
+  ^0.10.0, is_logbook_client ^0.17.0, is_logbook_vocabulary ^0.12.0 and
+  is_outcome_vocabulary ^0.6.0.
+- The service's stderr says when its logbook subscription ends and when it
+  has caught up again, the first time at start included, so a logbook
+  restart reads in the journal as `subscription ended; subscribing again
+  after <hex>`, then `caught up after <hex>`.
+
 ## 0.15.0
 
 - For r4: every user name starts with its agency
