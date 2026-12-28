@@ -11,11 +11,11 @@ environment:
 
 dependencies:
   checked_json: ^0.7.7
-  ffi: ^2.2.0
   is_driver_unit_take_loop: ^0.11.0
   is_driver_vocabulary: ^0.1.0
   is_file_request_vocabulary: ^0.10.0
   is_flight_director_entries: ^0.6.0
+  is_folder_held_open: ^0.2.0
   is_logbook_client: ^0.17.0
   is_logbook_vocabulary: ^0.12.0
   is_node_vocabulary: ^0.1.1

@@ -4,10 +4,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
+import 'package:is_folder_held_open/is_folder_held_open.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
-
-import 'kernel_files.dart';
 
 /// Reads and writes files under one suit's root.
 ///
@@ -55,6 +54,11 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
   /// setgid, so what is made in it takes the suit's group.
   static const newFolderMode = 0x5F8; // 2770
 
+  /// How the name of whatever a write has not yet put in place starts.
+  static final _stagedPrefix = NameInFolder.parse(
+    '.file-driver-',
+  )!; // one name: no `/`, not `.` or `..`
+
   /// A file only the driver can open until its bytes are all there. If the
   /// driver dies first, the suit can still remove it: unlinking needs only
   /// write access to the folder it is in.
@@ -96,6 +100,10 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
       return '$e';
     } on FileSystemException catch (e) {
       return '${root.path}: ${e.osError?.message ?? e.message}';
+    } on Object catch (e) {
+      // OpenFolder.at's UnsupportedError, when the kernel opened `..`. The
+      // service has to say why and exit 78, not end on an uncaught error.
+      return '$e';
     } finally {
       again?.close();
       top?.close();
@@ -250,7 +258,7 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
         // publishing. The group is the folder's, as setgid would give it,
         // even where the loop's programs cleared setgid.
         final group = folder.group;
-        final unpublished = NameInFolder.staged();
+        final unpublished = NameInFolder.staged(_stagedPrefix);
         folder.makeFolderHere(unpublished, newFolderMode);
         var shown = _join(under, unpublished);
         built.add((
@@ -298,7 +306,10 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
         old = through;
         final real = switch (top.whereBeneath(through)) {
           Beneath(:final path) => path.value,
-          NotBeneath() => throw LeavesTheFolder(linked),
+          // It opened beneath the root, so its name went stale since.
+          NotBeneath() => throw _Refused(
+            '$path is a link whose file was moved or removed meanwhile',
+          ),
           UnderANameNoPathHolds() => throw _Refused(
             '$path is a link to a file whose name can\'t be recorded',
           ),
@@ -311,9 +322,8 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
         into = top.folderBeneath(RelativePath(intoUnder));
         opened.add(into);
         target = realName;
-        // The name the kernel gave is only a name: the file there now must
-        // be the one the link led to. A file removed since it was opened
-        // (on Linux, named "... (deleted)"), or one swapped in, is not.
+        // The name was right when it was read: the file there now must still
+        // be the one the link led to, not one swapped in since.
         final OpenFile there;
         try {
           there = into.fileHere(target, forWriting: true);
@@ -352,7 +362,7 @@ final class FilesUnderRoot implements ReadsAndWritesFiles {
         }
       }
 
-      final staged = NameInFolder.staged();
+      final staged = NameInFolder.staged(_stagedPrefix);
       await _stage(
         into,
         staged,

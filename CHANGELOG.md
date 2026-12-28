@@ -12,6 +12,12 @@
   has caught up again, the first time at start included, so a logbook
   restart reads in the journal as `subscription ended; subscribing again
   after <hex>`, then `caught up after <hex>`.
+- The kernel calls that keep every action beneath the root come from
+  is_folder_held_open ^0.2.0, where this package had its own copy. A folder
+  or file closed twice, or used once closed, is now a `StateError` rather
+  than a call on another file's descriptor.
+- A write through a link whose file was moved or removed since it was opened
+  says so, where some said the path was outside the root.
 
 ## 0.15.0
 
