@@ -3,9 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:is_file_driver/is_file_driver.dart';
-import 'package:is_file_driver/src/kernel_files.dart'
-    show NameInFolder, OpenFolder;
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
+import 'package:is_folder_held_open/is_folder_held_open.dart' show OpenFolder;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
 import 'package:test/test.dart';
@@ -174,6 +173,31 @@ void main() {
         ),
       );
     });
+
+    test(
+      'a write through a link to a file it may write but not read: written on '
+      'Linux; on macOS, which has to read a file to find it, refused',
+      () async {
+        final file = File('${root.path}/drop.txt')..writeAsStringSync('old');
+        expect(Process.runSync('chmod', ['0222', file.path]).exitCode, 0);
+        Link('${root.path}/alias').createSync('drop.txt');
+        final outcome = await files.write(FileText(RelativePath('alias'), 'x'));
+        expect(Link('${root.path}/alias').targetSync(), 'drop.txt');
+        expect(Process.runSync('chmod', ['0644', file.path]).exitCode, 0);
+        if (Platform.isMacOS) {
+          expect(
+            nothingRan(outcome),
+            'alias is a link to a file that could not be found again under the '
+            'root',
+          );
+          expect(file.readAsStringSync(), 'old');
+        } else {
+          expect(outcome, isA<Ran<Wrote>>());
+          expect(file.readAsStringSync(), 'x');
+        }
+      },
+      skip: uid == 0,
+    );
 
     test('a link loop is refused, not thrown', () async {
       Link('${root.path}/loop').createSync('loop');
@@ -660,53 +684,6 @@ void main() {
         expect(root.listSync().map((e) => e.path), ['${root.path}/new']);
       },
     );
-  });
-
-  group('NameInFolder', () {
-    test('is one name, spelled as UTF-8 will write it', () {
-      for (final bad in [
-        '',
-        '.',
-        '..',
-        'a/b',
-        '/abs',
-        'nul\u0000',
-        'lone\uD800',
-        '\uDC00',
-      ]) {
-        expect(NameInFolder.parse(bad), isNull, reason: bad);
-      }
-      expect(NameInFolder.parse('ok \u{1F600}.txt')?.value, 'ok \u{1F600}.txt');
-      expect(NameInFolder.parse('...')?.value, '...');
-    });
-  });
-
-  group('the identity of an open file', () {
-    test('is the same for two opens of one file, and a hard link to it; '
-        'different for another file', () {
-      File('${root.path}/a').writeAsStringSync('x');
-      File('${root.path}/b').writeAsStringSync('x');
-      expect(
-        Process.runSync('ln', ['${root.path}/a', '${root.path}/hard']).exitCode,
-        0,
-      );
-      final folder = OpenFolder.at(root);
-      addTearDown(folder.close);
-      final ids = [
-        for (final name in ['a', 'a', 'hard', 'b'])
-          (() {
-            final f = folder.fileBeneath(RelativePath(name), forWriting: false);
-            try {
-              return f.stat().identity;
-            } finally {
-              f.close();
-            }
-          })(),
-      ];
-      expect(ids[1], ids[0]);
-      expect(ids[2], ids[0]);
-      expect(ids[3], isNot(ids[0]));
-    });
   });
 
   group('whyNothingCanBeOpened', () {

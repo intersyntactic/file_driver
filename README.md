@@ -91,8 +91,9 @@ driver can write would close it, but a driver that died mid-write would
 then leave a folder the suit couldn't remove.
 
 The flight director refuses a path whose text leaves the root. Within the group's
-reach, this driver opens every path from a handle on the root and lets the
-kernel resolve it: `openat2` with `RESOLVE_BENEATH` on Linux (5.6 or later),
+reach, this driver opens every path from a handle on the root, through
+[is_folder_held_open](https://pub.dev/packages/is_folder_held_open), and lets
+the kernel resolve it: `openat2` with `RESOLVE_BENEATH` on Linux (5.6 or later),
 `openat` with `O_RESOLVE_BENEATH` on macOS. The kernel follows each link but
 refuses any step above the root, by `..` or through a link, in the same call
 that opens the file, so a link swapped in between can't lead out. It
