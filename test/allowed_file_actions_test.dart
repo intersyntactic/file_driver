@@ -10,6 +10,7 @@ import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
     show ActionProposedByAgentLoop, ProposalOfAction, ProposedForTheModelCall;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
+import 'package:is_driver_vocabulary/is_driver_vocabulary.dart' show FileDriver;
 import 'package:is_file_driver/is_file_driver.dart'
     show
         AllowedFileAction,
